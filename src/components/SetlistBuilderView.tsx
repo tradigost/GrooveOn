@@ -16,6 +16,7 @@ import {
   formatDuration,
   formatSetlistTotalDuration,
 } from '../utils/musicTheory';
+import { triggerHaptic } from '../services/nativeBridge';
 import { SongFormatGuideModal } from './SongFormatGuideModal';
 
 interface SetlistBuilderViewProps {
@@ -69,6 +70,7 @@ export function SetlistBuilderView({
     e.preventDefault();
     const cleanName = newName.trim();
     if (!cleanName) return;
+    void triggerHaptic('medium');
     const id = `setlist-${Date.now().toString(36)}`;
     const created: Setlist = {
       id,
@@ -93,6 +95,7 @@ export function SetlistBuilderView({
 
   function handleAddSong(song: Song) {
     if (!currentSetlist || !isLeader) return;
+    void triggerHaptic('light');
     const item: SetlistItem = {
       id: `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       type: 'song',
@@ -106,6 +109,7 @@ export function SetlistBuilderView({
 
   function handleAddBreak(minutes: number) {
     if (!currentSetlist || !isLeader) return;
+    void triggerHaptic('light');
     const item: SetlistItem = {
       id: `brk-${Date.now().toString(36)}`,
       type: 'break',
@@ -121,6 +125,7 @@ export function SetlistBuilderView({
     if (!currentSetlist || !isLeader) return;
     const target = index + delta;
     if (target < 0 || target >= currentSetlist.items.length) return;
+    void triggerHaptic('light');
     const copy = [...currentSetlist.items];
     const [moved] = copy.splice(index, 1);
     copy.splice(target, 0, moved);
@@ -129,6 +134,7 @@ export function SetlistBuilderView({
 
   function handleRemoveItem(itemId: string) {
     if (!currentSetlist || !isLeader) return;
+    void triggerHaptic('light');
     updateCurrentItems(currentSetlist.items.filter((i) => i.id !== itemId));
   }
 
@@ -142,18 +148,21 @@ export function SetlistBuilderView({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 py-6 pb-24 lg:pb-10" data-testid="setlist-view">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 py-5 pb-tab-safe md:pb-10" data-testid="setlist-view">
       <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: SETLIST DIRECTORY */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-xl font-display font-bold text-white">Konser Setlistleri</h1>
             {isLeader && (
               <button
                 type="button"
-                onClick={() => setCreatingNew((v) => !v)}
+                onClick={() => {
+                  void triggerHaptic('light');
+                  setCreatingNew((v) => !v);
+                }}
                 data-testid="new-setlist-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black rounded-full transition-all whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Yeni Setlist
@@ -164,11 +173,11 @@ export function SetlistBuilderView({
           {creatingNew && isLeader && (
             <form
               onSubmit={handleCreateSetlist}
-              className="bg-[#12141A] border border-amber-500/35 rounded-xl p-4 space-y-3"
+              className="bg-[#181818] border border-[#1DB954]/40 rounded-2xl p-4 space-y-3"
             >
               <h2 className="text-sm font-semibold text-white">Yeni Konser Programı</h2>
               <div>
-                <label htmlFor="new-setlist-name" className="block text-xs text-slate-400 mb-1">
+                <label htmlFor="new-setlist-name" className="block text-xs text-[#B3B3B3] mb-1">
                   Setlist Adı *
                 </label>
                 <input
@@ -179,12 +188,12 @@ export function SetlistBuilderView({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Örn: Cumartesi Festival Sahne"
-                  className="w-full bg-[#0A0B0E] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                  className="w-full min-h-[42px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label htmlFor="new-setlist-venue" className="block text-xs text-slate-400 mb-1">
+                  <label htmlFor="new-setlist-venue" className="block text-xs text-[#B3B3B3] mb-1">
                     Mekan
                   </label>
                   <input
@@ -194,11 +203,11 @@ export function SetlistBuilderView({
                     value={newVenue}
                     onChange={(e) => setNewVenue(e.target.value)}
                     placeholder="IF / Dorock"
-                    className="w-full bg-[#0A0B0E] border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    className="w-full min-h-[42px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="new-setlist-date" className="block text-xs text-slate-400 mb-1">
+                  <label htmlFor="new-setlist-date" className="block text-xs text-[#B3B3B3] mb-1">
                     Tarih
                   </label>
                   <input
@@ -206,7 +215,7 @@ export function SetlistBuilderView({
                     type="date"
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    className="w-full bg-[#0A0B0E] border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
+                    className="w-full min-h-[42px] bg-[#121212] border border-white/10 rounded-lg px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#1DB954]"
                   />
                 </div>
               </div>
@@ -214,13 +223,13 @@ export function SetlistBuilderView({
                 <button
                   type="button"
                   onClick={() => setCreatingNew(false)}
-                  className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs text-[#B3B3B3] hover:text-white rounded-full"
                 >
                   Vazgeç
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-semibold bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400"
+                  className="min-h-[38px] px-4 py-1.5 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] text-black rounded-full"
                 >
                   Oluştur
                 </button>
@@ -228,7 +237,7 @@ export function SetlistBuilderView({
             </form>
           )}
 
-          <div className="bg-[#12141A] border border-white/8 rounded-xl divide-y divide-white/6 overflow-hidden">
+          <div className="bg-[#181818] border border-white/8 rounded-2xl divide-y divide-white/6 overflow-hidden">
             {setlists.map((sl) => {
               const slStats = calculateSetlistStats(sl.items, songsById);
               const isSelected = currentSetlist?.id === sl.id;
@@ -237,22 +246,25 @@ export function SetlistBuilderView({
                 <button
                   key={sl.id}
                   type="button"
-                  onClick={() => setSelectedId(sl.id)}
-                  className={`w-full text-left px-4 py-3.5 transition-colors ${
-                    isSelected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.02]'
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setSelectedId(sl.id);
+                  }}
+                  className={`w-full min-h-[56px] text-left px-4 py-3.5 transition-colors ${
+                    isSelected ? 'bg-[#282828]' : 'hover:bg-[#242424]/70'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`text-sm font-semibold truncate ${isSelected ? 'text-amber-300' : 'text-white'}`}>
+                    <span className={`text-sm font-semibold truncate ${isSelected ? 'text-white' : 'text-white/90'}`}>
                       {sl.name}
                     </span>
                     {isActiveStage && (
-                      <span className="text-[11px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-[#1DB954]/15 text-[11px] font-semibold text-[#1ED760] whitespace-nowrap shrink-0">
                         Sahnede Aktif
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 mt-1 text-xs text-slate-400 font-mono tabular-nums">
+                  <div className="flex items-center gap-2 mt-1 text-xs text-[#B3B3B3] font-mono tabular-nums">
                     <span>{slStats.songCount} şarkı</span>
                     <span aria-hidden="true">·</span>
                     <span>{formatSetlistTotalDuration(slStats.totalSeconds)}</span>
@@ -272,28 +284,28 @@ export function SetlistBuilderView({
         {/* RIGHT COLUMN: ACTIVE SETLIST EDITOR */}
         <div className="lg:col-span-8 space-y-5">
           {!currentSetlist ? (
-            <div className="bg-[#12141A] border border-white/8 rounded-xl p-10 text-center text-sm text-slate-400">
+            <div className="bg-[#181818] border border-white/8 rounded-2xl p-10 text-center text-sm text-[#B3B3B3]">
               Düzenlemek için soldan bir setlist seçin veya yeni bir konser setlisti oluşturun.
             </div>
           ) : (
             <>
               {/* Setlist Header & Summary */}
-              <div className="bg-[#12141A] border border-white/8 rounded-xl p-5 space-y-4">
+              <div className="bg-[#181818] border border-white/8 rounded-2xl p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="space-y-1.5 min-w-0">
                     <h2 className="text-2xl font-display font-bold text-white truncate">
                       {currentSetlist.name}
                     </h2>
-                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-[#B3B3B3]">
                       {currentSetlist.venue && (
                         <span className="inline-flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                          <MapPin className="w-3.5 h-3.5 text-[#6A6A6A]" />
                           {currentSetlist.venue}
                         </span>
                       )}
                       {currentSetlist.date && (
                         <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          <Calendar className="w-3.5 h-3.5 text-[#6A6A6A]" />
                           {currentSetlist.date}
                         </span>
                       )}
@@ -304,32 +316,36 @@ export function SetlistBuilderView({
                     {isLeader && (
                       <button
                         type="button"
-                        onClick={() => onActivateSetlistForStage(currentSetlist)}
+                        onClick={() => {
+                          void triggerHaptic('medium');
+                          onActivateSetlistForStage(currentSetlist);
+                        }}
                         data-testid="activate-setlist-btn"
-                        className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm rounded-lg transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-2 min-h-[48px] px-5 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap"
                       >
-                        <Play className="w-4 h-4" />
+                        <Play className="w-4 h-4 fill-current" />
                         Bu Setlist ile Sahneye Çık
                       </button>
                     )}
 
                     {isLeader && setlists.length > 1 && (
                       confirmDeleteId === currentSetlist.id ? (
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
+                              void triggerHaptic('warning');
                               onDeleteSetlist(currentSetlist.id);
                               setConfirmDeleteId(null);
                             }}
-                            className="min-h-[42px] px-3 text-xs font-semibold bg-rose-600 text-white rounded-lg"
+                            className="min-h-[44px] px-4 text-xs font-bold bg-[#F15E6C] text-black rounded-full"
                           >
                             Onayla
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="min-h-[42px] px-3 text-xs bg-[#191C24] text-slate-300 rounded-lg"
+                            className="min-h-[44px] px-3.5 text-xs bg-[#282828] text-white rounded-full"
                           >
                             İptal
                           </button>
@@ -339,7 +355,7 @@ export function SetlistBuilderView({
                           type="button"
                           onClick={() => setConfirmDeleteId(currentSetlist.id)}
                           aria-label={`${currentSetlist.name} setlistini sil`}
-                          className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-lg bg-[#191C24] hover:bg-rose-500/15 border border-white/10 text-slate-400 hover:text-rose-400"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 border border-white/10 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -351,28 +367,28 @@ export function SetlistBuilderView({
                 {/* Numeric summary + BPM Energy Curve */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-white/8">
                   <div>
-                    <p className="text-xs text-slate-400">Toplam Süre</p>
+                    <p className="text-xs text-[#B3B3B3]">Toplam Süre</p>
                     <p className="text-lg font-mono font-bold text-white tabular-nums mt-0.5" data-testid="setlist-total-duration">
                       {formatSetlistTotalDuration(stats.totalSeconds)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-slate-400">Şarkı Sayısı</p>
+                    <p className="text-xs text-[#B3B3B3]">Şarkı Sayısı</p>
                     <p className="text-lg font-mono font-bold text-white tabular-nums mt-0.5" data-testid="setlist-song-count">
                       {stats.songCount}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-slate-400">Ortalama Tempo</p>
-                    <p className="text-lg font-mono font-bold text-amber-400 tabular-nums mt-0.5">
+                    <p className="text-xs text-[#B3B3B3]">Ortalama Tempo</p>
+                    <p className="text-lg font-mono font-bold text-[#1ED760] tabular-nums mt-0.5">
                       {stats.averageBpm > 0 ? `${stats.averageBpm} BPM` : '-'}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-slate-400">Tempo Enerji Akışı</p>
+                    <p className="text-xs text-[#B3B3B3]">Tempo Enerji Akışı</p>
                     <div className="flex items-end gap-1 h-7 mt-1" aria-label="Setlist tempo enerji grafiği">
                       {stats.energyProfile.length === 0 ? (
-                        <span className="text-xs text-slate-500">—</span>
+                        <span className="text-xs text-[#6A6A6A]">—</span>
                       ) : (
                         stats.energyProfile.map((bpmVal, idx) => {
                           const pct = bpmVal === 0 ? 12 : Math.max(20, Math.min(100, Math.round(((bpmVal - 60) / 100) * 100)));
@@ -381,7 +397,7 @@ export function SetlistBuilderView({
                               key={idx}
                               title={bpmVal === 0 ? 'Ara / Mola' : `${bpmVal} BPM`}
                               className={`flex-1 max-w-[12px] rounded-xs ${
-                                bpmVal === 0 ? 'bg-slate-600/50' : bpmVal >= 125 ? 'bg-amber-400' : 'bg-emerald-400/75'
+                                bpmVal === 0 ? 'bg-[#6A6A6A]/50' : bpmVal >= 125 ? 'bg-[#FFA42B]' : 'bg-[#1DB954]'
                               }`}
                               style={{ height: `${pct}%` }}
                             />
@@ -400,20 +416,23 @@ export function SetlistBuilderView({
                     <>
                       <button
                         type="button"
-                        onClick={() => setSongPickerOpen((v) => !v)}
+                        onClick={() => {
+                          void triggerHaptic('light');
+                          setSongPickerOpen((v) => !v);
+                        }}
                         data-testid="toggle-song-picker-btn"
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold bg-[#1B1F29] hover:bg-[#242936] text-white border border-white/10 rounded-lg transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
                       >
-                        <Plus className="w-3.5 h-3.5 text-amber-400" />
+                        <Plus className="w-3.5 h-3.5 text-[#1ED760]" />
                         Repertuardan Şarkı Ekle
                       </button>
                       <button
                         type="button"
                         onClick={() => handleAddBreak(15)}
                         data-testid="add-break-btn"
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-medium bg-[#12141A] hover:bg-[#1B1F29] text-slate-200 border border-white/10 rounded-lg transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-medium bg-[#181818] hover:bg-[#242424] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
                       >
-                        <Coffee className="w-3.5 h-3.5 text-amber-400/80" />
+                        <Coffee className="w-3.5 h-3.5 text-[#FFA42B]" />
                         15 Dk Ara Ekle
                       </button>
                     </>
@@ -422,14 +441,14 @@ export function SetlistBuilderView({
                     type="button"
                     onClick={() => setGuideOpen(true)}
                     data-testid="setlist-guide-btn"
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-medium bg-[#12141A] hover:bg-[#1B1F29] text-amber-300 border border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-medium bg-[#181818] hover:bg-[#242424] text-[#1ED760] border border-[#1DB954]/30 rounded-full transition-colors whitespace-nowrap"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    Şarkı Ekleme Şablonu & Rehber
+                    Şarkı Ekleme Şablonu &amp; Rehber
                   </button>
                 </div>
                 {isLeader && (
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-[#6A6A6A]">
                     Oklarla sırayı değiştir · Değişiklikler ekiple anlık eşitlenir
                   </span>
                 )}
@@ -437,13 +456,13 @@ export function SetlistBuilderView({
 
               {/* Repertoire Picker Drawer */}
               {songPickerOpen && isLeader && (
-                <div className="bg-[#12141A] border border-amber-500/30 rounded-xl p-4 space-y-2">
+                <div className="bg-[#181818] border border-[#1DB954]/35 rounded-2xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-amber-300">Repertuardan Seç</h3>
+                    <h3 className="text-xs font-semibold text-[#1ED760]">Repertuardan Seç</h3>
                     <button
                       type="button"
                       onClick={() => setSongPickerOpen(false)}
-                      className="text-xs text-slate-400 hover:text-white"
+                      className="min-h-[36px] px-3 text-xs text-[#B3B3B3] hover:text-white rounded-full"
                     >
                       Kapat
                     </button>
@@ -454,15 +473,15 @@ export function SetlistBuilderView({
                         key={song.id}
                         type="button"
                         onClick={() => handleAddSong(song)}
-                        className="flex items-center justify-between gap-2 px-3 py-2.5 bg-[#0A0B0E] hover:bg-white/[0.05] border border-white/8 rounded-lg text-left transition-colors"
+                        className="flex items-center justify-between gap-2 min-h-[52px] px-3.5 py-2.5 bg-[#121212] hover:bg-[#242424] border border-white/8 rounded-xl text-left transition-colors"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-white truncate">{song.title}</p>
-                          <p className="text-xs font-mono text-slate-400 tabular-nums">
+                          <p className="text-xs font-mono text-[#B3B3B3] tabular-nums">
                             {song.key} · {song.bpm} BPM · {formatDuration(song.durationSec)}
                           </p>
                         </div>
-                        <Plus className="w-4 h-4 text-amber-400 shrink-0" />
+                        <Plus className="w-4 h-4 text-[#1ED760] shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -470,9 +489,9 @@ export function SetlistBuilderView({
               )}
 
               {/* Ordered Setlist Rows */}
-              <div className="bg-[#12141A] border border-white/8 rounded-xl divide-y divide-white/6 overflow-hidden">
+              <div className="bg-[#181818] border border-white/8 rounded-2xl divide-y divide-white/6 overflow-hidden">
                 {currentSetlist.items.length === 0 ? (
-                  <div className="p-10 text-center text-sm text-slate-400">
+                  <div className="p-10 text-center text-sm text-[#B3B3B3]">
                     Bu setlist henüz boş. Yukarıdan repertuardaki şarkıları ekleyin.
                   </div>
                 ) : (
@@ -482,18 +501,18 @@ export function SetlistBuilderView({
                       <div
                         key={item.id}
                         data-testid="setlist-item-row"
-                        className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="px-4 py-3.5 min-h-[56px] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <span className="text-xs font-mono text-slate-500 tabular-nums pt-1 w-6 shrink-0">
+                          <span className="text-xs font-mono text-[#6A6A6A] tabular-nums pt-1 w-6 shrink-0">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <div className="min-w-0 flex-1">
                             {item.type === 'break' ? (
-                              <div className="flex items-center gap-2 text-amber-300">
+                              <div className="flex items-center gap-2 text-[#FFA42B]">
                                 <Coffee className="w-4 h-4 shrink-0" />
                                 <span className="text-sm font-semibold">{item.label}</span>
-                                <span className="text-xs font-mono text-slate-400 tabular-nums">
+                                <span className="text-xs font-mono text-[#B3B3B3] tabular-nums">
                                   ({formatDuration(item.durationSec)})
                                 </span>
                               </div>
@@ -503,8 +522,8 @@ export function SetlistBuilderView({
                                   {song ? song.title : 'Silinmiş Şarkı'}
                                 </p>
                                 {song && (
-                                  <div className="flex items-center gap-2 text-xs text-slate-400 font-mono tabular-nums mt-0.5">
-                                    <span className="text-amber-400">{song.key}</span>
+                                  <div className="flex items-center gap-2 text-xs text-[#B3B3B3] font-mono tabular-nums mt-0.5">
+                                    <span className="text-[#1ED760] font-semibold">{song.key}</span>
                                     <span aria-hidden="true">·</span>
                                     <span>{song.bpm} BPM</span>
                                     <span aria-hidden="true">·</span>
@@ -512,7 +531,7 @@ export function SetlistBuilderView({
                                     {song.capo > 0 && (
                                       <>
                                         <span aria-hidden="true">·</span>
-                                        <span>Kapo {song.capo}</span>
+                                        <span className="text-[#FFA42B]">Kapo {song.capo}</span>
                                       </>
                                     )}
                                   </div>
@@ -526,41 +545,41 @@ export function SetlistBuilderView({
                                 onChange={(e) => handleUpdateItemNote(item.id, e.target.value)}
                                 placeholder="Geçiş notu ekle (örn: direkt bağla, akustik giriş)..."
                                 aria-label={`${idx + 1}. sıra geçiş notu`}
-                                className="mt-1.5 w-full max-w-md bg-transparent border-b border-white/8 focus:border-amber-500/60 text-xs text-slate-300 placeholder:text-slate-600 py-0.5 focus:outline-none"
+                                className="mt-1.5 w-full max-w-md bg-transparent border-b border-white/10 focus:border-[#1DB954] text-xs text-[#B3B3B3] focus:text-white placeholder:text-[#6A6A6A] py-1 focus:outline-none"
                               />
                             ) : (
-                              item.note && <p className="text-xs text-slate-400 mt-1">{item.note}</p>
+                              item.note && <p className="text-xs text-[#B3B3B3] mt-1">{item.note}</p>
                             )}
                           </div>
                         </div>
 
                         {isLeader && (
-                          <div className="flex items-center gap-1 shrink-0 pl-9 sm:pl-0">
+                          <div className="flex items-center gap-1.5 shrink-0 pl-9 sm:pl-0">
                             <button
                               type="button"
                               disabled={idx === 0}
                               onClick={() => handleMoveItem(idx, -1)}
                               aria-label={`${idx + 1}. sırayı yukarı taşı`}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-[#191C24] hover:bg-[#232836] disabled:opacity-30 text-slate-300"
+                              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] disabled:opacity-30 text-white transition-colors"
                             >
-                              <ArrowUp className="w-3.5 h-3.5" />
+                              <ArrowUp className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
                               disabled={idx === currentSetlist.items.length - 1}
                               onClick={() => handleMoveItem(idx, 1)}
                               aria-label={`${idx + 1}. sırayı aşağı taşı`}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-[#191C24] hover:bg-[#232836] disabled:opacity-30 text-slate-300"
+                              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] disabled:opacity-30 text-white transition-colors"
                             >
-                              <ArrowDown className="w-3.5 h-3.5" />
+                              <ArrowDown className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(item.id)}
                               aria-label={`${idx + 1}. sırayı setlistten çıkar`}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-[#191C24] hover:bg-rose-500/15 text-slate-400 hover:text-rose-400"
+                              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
                         )}

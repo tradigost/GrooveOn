@@ -38,17 +38,17 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#0A0B0E] text-[#F4F5F7] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#12141A] border border-white/10 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 text-amber-400">
+        <div className="min-h-dvh bg-[#121212] text-white flex items-center justify-center p-6 pt-safe pb-safe">
+          <div className="max-w-md w-full bg-[#181818] border border-white/10 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-3 text-[#FFA42B]">
               <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h1 className="text-lg font-semibold font-display">Bağlantı veya Yetki Hatası</h1>
+              <h1 className="text-lg font-bold font-display">Bağlantı veya Yetki Hatası</h1>
             </div>
-            <p className="text-sm text-slate-300 leading-relaxed">{this.state.message}</p>
+            <p className="text-sm text-[#B3B3B3] leading-relaxed">{this.state.message}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-amber-500 text-slate-950 rounded-lg hover:bg-amber-400 transition-colors"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 text-sm font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] text-black rounded-full transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
               Sayfayı Yenile

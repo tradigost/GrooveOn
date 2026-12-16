@@ -7,6 +7,8 @@ import {
   FastForward,
   ListMusic,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Music2,
   Pause,
@@ -17,7 +19,6 @@ import {
   Send,
   Shield,
   SlidersHorizontal,
-  Timer,
   Unlock,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import {
   transposeKey,
 } from '../utils/musicTheory';
 import { summarizeBandPresence } from '../utils/presence';
+import { createWakeLockManager, triggerHaptic } from '../services/nativeBridge';
 
 interface LiveStageViewProps {
   band: Band;
@@ -51,6 +53,8 @@ interface LiveStageViewProps {
   effectiveRole: BandRole;
   isCloudMode: boolean;
   demoRolePreview: BandRole;
+  stageLocked?: boolean;
+  onToggleStageLock?: (locked: boolean) => void;
   onToggleDemoRole: (role: BandRole) => void;
   onUpdateLiveState: (next: LiveStageState) => void;
   onOpenSetlists: () => void;
@@ -72,6 +76,8 @@ export function LiveStageView({
   effectiveRole,
   isCloudMode,
   demoRolePreview,
+  stageLocked = false,
+  onToggleStageLock,
   onToggleDemoRole,
   onUpdateLiveState,
   onOpenSetlists,
@@ -139,8 +145,12 @@ export function LiveStageView({
   );
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const wakeLockManagerRef = useRef<ReturnType<typeof createWakeLockManager> | null>(null);
+  if (!wakeLockManagerRef.current) {
+    wakeLockManagerRef.current = createWakeLockManager();
+  }
   const lastSongIdRef = useRef<string>('');
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const effectiveBpm = overrideBpm ?? currentSong?.bpm ?? 110;
   const isScrollingActive = followLeaderScroll && !isLeader
@@ -231,8 +241,8 @@ export function LiveStageView({
   // Clean up Wake Lock on unmount
   useEffect(() => {
     return () => {
-      if (wakeLockRef.current) {
-        void wakeLockRef.current.release();
+      if (wakeLockManagerRef.current) {
+        void wakeLockManagerRef.current.release();
       }
     };
   }, []);
@@ -263,6 +273,7 @@ export function LiveStageView({
 
   function handleSelectSongLive(songId: string) {
     if (!isLeader) return;
+    void triggerHaptic('medium');
     const idx = setlistItems.findIndex((i) => i.type === 'song' && i.songId === songId);
     const nextId = findNextSongIdAfter(songId);
     onUpdateLiveState({
@@ -277,6 +288,7 @@ export function LiveStageView({
 
   function handleCueNextSong(songId: string) {
     if (!isLeader) return;
+    void triggerHaptic('light');
     onUpdateLiveState({
       ...band.liveState,
       nextSongId: songId,
@@ -297,19 +309,37 @@ export function LiveStageView({
     }
   }
 
+  function ensureWakeLockWhenScrolling(starting: boolean) {
+    if (!starting || !wakeLockManagerRef.current || wakeLockManagerRef.current.isActive()) {
+      return;
+    }
+    void wakeLockManagerRef.current.acquire().then((res) => {
+      setWakeLockActive(res.active);
+      if (res.warning) setWakeLockError(res.warning);
+    });
+  }
+
   function handleToggleScroll() {
+    void triggerHaptic('medium');
     if (isLeader) {
+      const nextScrolling = !band.liveState.isScrolling;
+      ensureWakeLockWhenScrolling(nextScrolling);
       onUpdateLiveState({
         ...band.liveState,
-        isScrolling: !band.liveState.isScrolling,
+        isScrolling: nextScrolling,
         scrollSpeed: localSpeed,
       });
     } else {
-      setLocalScrolling((prev) => !prev);
+      setLocalScrolling((prev) => {
+        const nextScrolling = !prev;
+        ensureWakeLockWhenScrolling(nextScrolling);
+        return nextScrolling;
+      });
     }
   }
 
   function handleAdjustSpeed(delta: number) {
+    void triggerHaptic('light');
     const nextSpeed = Math.round(Math.min(3.0, Math.max(0.4, effectiveSpeed + delta)) * 10) / 10;
     setLocalSpeed(nextSpeed);
     if (isLeader) {
@@ -321,6 +351,7 @@ export function LiveStageView({
   }
 
   function handleResetScroll() {
+    void triggerHaptic('light');
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
       setScrollProgress(0);
@@ -331,6 +362,7 @@ export function LiveStageView({
     if (!isLeader) return;
     const trimmed = label.trim().slice(0, 80);
     if (!trimmed) return;
+    void triggerHaptic('warning');
     setDismissedCueTs(0);
     onUpdateLiveState({
       ...band.liveState,
@@ -342,6 +374,7 @@ export function LiveStageView({
   }
 
   function handleClearCue() {
+    void triggerHaptic('light');
     if (isLeader) {
       onUpdateLiveState({
         ...band.liveState,
@@ -355,6 +388,7 @@ export function LiveStageView({
   }
 
   function handleTapTempo() {
+    void triggerHaptic('light');
     const now = Date.now();
     const nextTaps = [...tapTimestamps.filter((t) => now - t < 2500), now];
     setTapTimestamps(nextTaps);
@@ -365,28 +399,43 @@ export function LiveStageView({
   }
 
   async function handleToggleWakeLock() {
+    void triggerHaptic('light');
     setWakeLockError('');
+    const manager = wakeLockManagerRef.current;
+    if (!manager) return;
+
     if (wakeLockActive) {
-      if (wakeLockRef.current) {
-        await wakeLockRef.current.release();
-        wakeLockRef.current = null;
-      }
+      await manager.release();
       setWakeLockActive(false);
       return;
     }
-    try {
-      const nav = navigator as Navigator & {
-        wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
-      };
-      if (nav.wakeLock) {
-        wakeLockRef.current = await nav.wakeLock.request('screen');
-        setWakeLockActive(true);
-      } else {
-        setWakeLockActive(true);
-        setWakeLockError('Tarayıcı Wake Lock desteklemiyor — ekran koruyucuyu cihaz ayarından kapatın.');
-      }
-    } catch {
-      setWakeLockError('Ekran kilidi açılamadı.');
+
+    const res = await manager.acquire();
+    setWakeLockActive(res.active);
+    setWakeLockError(res.warning);
+  }
+
+  function handleTeleprompterTouchStart(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    touchStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  }
+
+  function handleTeleprompterTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || !isLeader || e.changedTouches.length === 0) return;
+
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+
+    if (Math.abs(dx) > 72 && Math.abs(dy) < 40) {
+      handleStepSong(dx < 0 ? 1 : -1);
     }
   }
 
@@ -398,20 +447,23 @@ export function LiveStageView({
       <div className="p-4 border-b border-white/8 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-xs text-slate-400 truncate">{band.name}</p>
+            <p className="text-xs text-[#B3B3B3] truncate">{band.name}</p>
             <h2 className="text-sm font-semibold text-white truncate">
               {activeSetlist ? activeSetlist.name : 'Aktif Setlist Seçilmedi'}
             </h2>
           </div>
           <button
             type="button"
-            onClick={() => setPresenceExpanded((v) => !v)}
+            onClick={() => {
+              void triggerHaptic('light');
+              setPresenceExpanded((v) => !v);
+            }}
             aria-expanded={presenceExpanded}
             data-testid="stage-presence-toggle"
-            className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-400 hover:text-emerald-300 tabular-nums shrink-0 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-mono text-[#1ED760] hover:text-white tabular-nums shrink-0 transition-colors"
             title="Sahnede çevrimiçi üyeleri gör"
           >
-            <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span className="w-2 h-2 rounded-full bg-[#1ED760]" aria-hidden="true" />
             <span>
               {presence.onlineCount}/{presence.totalCount} çevrimiçi
             </span>
@@ -419,7 +471,7 @@ export function LiveStageView({
         </div>
 
         {/* Live Online Band Presence Strip */}
-        <div data-testid="stage-presence-strip" className="bg-[#0A0B0E] border border-white/8 rounded-lg px-2.5 py-2 space-y-1.5">
+        <div data-testid="stage-presence-strip" className="bg-[#121212] border border-white/8 rounded-xl px-3 py-2 space-y-1.5">
           {!presenceExpanded ? (
             <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
               {presence.members.map((m) => (
@@ -427,12 +479,12 @@ export function LiveStageView({
                   key={m.uid}
                   title={`${m.displayName} (${m.instrument}) — ${m.statusLabel}`}
                   className={`inline-flex items-center gap-1.5 text-xs ${
-                    m.online ? 'text-slate-200' : 'text-slate-500'
+                    m.online ? 'text-white' : 'text-[#6A6A6A]'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      m.online ? 'bg-emerald-400' : 'bg-slate-600'
+                      m.online ? 'bg-[#1ED760]' : 'bg-[#6A6A6A]'
                     }`}
                     aria-hidden="true"
                   />
@@ -448,16 +500,16 @@ export function LiveStageView({
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`w-2 h-2 rounded-full shrink-0 ${
-                        m.online ? 'bg-emerald-400' : 'bg-slate-600'
+                        m.online ? 'bg-[#1ED760]' : 'bg-[#6A6A6A]'
                       }`}
                       aria-hidden="true"
                     />
-                    <span className={`truncate ${m.online ? 'text-white font-medium' : 'text-slate-400'}`}>
+                    <span className={`truncate ${m.online ? 'text-white font-medium' : 'text-[#B3B3B3]'}`}>
                       {m.displayName}
                     </span>
-                    <span className="text-slate-500 truncate">· {m.instrument}</span>
+                    <span className="text-[#6A6A6A] truncate">· {m.instrument}</span>
                   </div>
-                  <span className={`font-mono text-[11px] shrink-0 ${m.online ? 'text-emerald-400' : 'text-slate-500'}`}>
+                  <span className={`font-mono text-[11px] shrink-0 ${m.online ? 'text-[#1ED760]' : 'text-[#6A6A6A]'}`}>
                     {m.statusLabel}
                   </span>
                 </div>
@@ -468,37 +520,43 @@ export function LiveStageView({
 
         {/* Role indicator or Demo Role Switcher */}
         {!isCloudMode ? (
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#0A0B0E] rounded-lg border border-white/8" role="group" aria-label="Rol önizleme">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#121212] rounded-full border border-white/8" role="group" aria-label="Rol önizleme">
             <button
               type="button"
-              onClick={() => onToggleDemoRole('leader')}
-              className={`px-2.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              onClick={() => {
+                void triggerHaptic('light');
+                onToggleDemoRole('leader');
+              }}
+              className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
                 demoRolePreview === 'leader'
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-white text-black'
+                  : 'text-[#B3B3B3] hover:text-white'
               }`}
             >
               Kurucu / Lider
             </button>
             <button
               type="button"
-              onClick={() => onToggleDemoRole('member')}
-              className={`px-2.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              onClick={() => {
+                void triggerHaptic('light');
+                onToggleDemoRole('member');
+              }}
+              className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
                 demoRolePreview === 'member'
-                  ? 'bg-emerald-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#1DB954] text-black'
+                  : 'text-[#B3B3B3] hover:text-white'
               }`}
             >
               Ekip Üyesi
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-between text-xs text-slate-300 bg-[#0A0B0E] px-3 py-2 rounded-lg border border-white/8">
+          <div className="flex items-center justify-between text-xs text-white bg-[#121212] px-3 py-2 rounded-xl border border-white/8">
             <span className="flex items-center gap-1.5">
-              {isLeader ? <Shield className="w-3.5 h-3.5 text-amber-400" /> : <Eye className="w-3.5 h-3.5 text-emerald-400" />}
+              {isLeader ? <Shield className="w-3.5 h-3.5 text-[#FFA42B]" /> : <Eye className="w-3.5 h-3.5 text-[#1ED760]" />}
               {isLeader ? 'Kurucu Kontrolü Aktif' : 'Canlı Ekip Takibi'}
             </span>
-            <span className="font-mono text-emerald-400">Canlı</span>
+            <span className="font-mono text-[#1ED760]">Canlı</span>
           </div>
         )}
 
@@ -508,7 +566,7 @@ export function LiveStageView({
             <button
               type="button"
               onClick={() => handleStepSong(-1)}
-              className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2.5 bg-[#1B1F29] hover:bg-[#242936] text-slate-100 text-sm font-medium rounded-lg border border-white/10 transition-colors whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 min-h-[48px] px-3 py-2.5 bg-[#242424] hover:bg-[#282828] text-white text-sm font-semibold rounded-full border border-white/10 transition-colors whitespace-nowrap"
             >
               <ChevronLeft className="w-4 h-4" />
               Önceki
@@ -516,15 +574,15 @@ export function LiveStageView({
             <button
               type="button"
               onClick={() => handleStepSong(1)}
-              className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 min-h-[48px] px-3 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] text-black text-sm font-bold rounded-full transition-all whitespace-nowrap"
             >
               Sonraki Şarkı
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         ) : (
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Şarkı geçişleri <strong className="text-slate-200">{band.leaderName}</strong> tarafından anlık güncellenir. Transpoze ve yazı boyutunu kendin ayarlayabilirsin.
+          <p className="text-xs text-[#B3B3B3] leading-relaxed">
+            Şarkı geçişleri <strong className="text-white">{band.leaderName}</strong> tarafından anlık güncellenir. Transpoze ve yazı boyutunu kendin ayarlayabilirsin.
           </p>
         )}
       </div>
@@ -533,14 +591,14 @@ export function LiveStageView({
       {isLeader && (
         <div className="p-4 border-b border-white/8 space-y-2.5">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-slate-300 tracking-wide">
+            <h3 className="text-xs font-semibold text-[#B3B3B3] tracking-wide">
               Canlı Sahne İşareti Gönder
             </h3>
             {showActiveCue && (
               <button
                 type="button"
                 onClick={handleClearCue}
-                className="text-xs text-slate-400 hover:text-white underline"
+                className="text-xs text-[#B3B3B3] hover:text-white underline"
               >
                 Temizle
               </button>
@@ -552,12 +610,12 @@ export function LiveStageView({
                 key={cue.label}
                 type="button"
                 onClick={() => handleSendCue(cue.label, cue.type)}
-                className={`px-2.5 py-2 text-left text-xs font-medium rounded-lg border transition-colors ${
+                className={`min-h-[38px] px-2.5 py-2 text-left text-xs font-semibold rounded-xl border transition-colors ${
                   cue.type === 'urgent'
-                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-200 hover:bg-rose-500/20'
+                    ? 'bg-[#F15E6C]/12 border-[#F15E6C]/35 text-[#F15E6C] hover:bg-[#F15E6C]/20'
                     : cue.type === 'warning'
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200 hover:bg-amber-500/20'
-                      : 'bg-sky-500/10 border-sky-500/30 text-sky-200 hover:bg-sky-500/20'
+                      ? 'bg-[#FFA42B]/12 border-[#FFA42B]/35 text-[#FFA42B] hover:bg-[#FFA42B]/20'
+                      : 'bg-[#539DF5]/12 border-[#539DF5]/35 text-[#539DF5] hover:bg-[#539DF5]/20'
                 }`}
               >
                 {cue.label}
@@ -578,12 +636,12 @@ export function LiveStageView({
               maxLength={80}
               placeholder="Özel işaret yaz (örn: Gitar solo 4 ölçü)..."
               aria-label="Özel sahne işareti"
-              className="flex-1 min-w-0 bg-[#0A0B0E] border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500/60"
+              className="flex-1 min-w-0 min-h-[40px] bg-[#121212] border border-white/10 rounded-full px-3.5 py-2 text-xs text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
             />
             <button
               type="submit"
               aria-label="Özel işareti gönder"
-              className="px-3 py-2 bg-[#1B1F29] hover:bg-amber-500 hover:text-slate-950 text-slate-200 rounded-lg border border-white/10 transition-colors shrink-0"
+              className="min-h-[40px] min-w-[40px] px-3 py-2 bg-[#242424] hover:bg-[#1DB954] hover:text-black text-white rounded-full border border-white/10 transition-colors shrink-0 flex items-center justify-center"
             >
               <Send className="w-3.5 h-3.5" />
             </button>
@@ -594,23 +652,23 @@ export function LiveStageView({
       {/* Setlist Queue */}
       <div className="flex-1 overflow-y-auto p-3 space-y-1">
         <div className="flex items-center justify-between px-1 pb-2">
-          <h3 className="text-xs font-semibold text-slate-400">Konser Sırası</h3>
+          <h3 className="text-xs font-semibold text-[#B3B3B3]">Konser Sırası</h3>
           <button
             type="button"
             onClick={onOpenSetlists}
-            className="text-xs text-amber-400 hover:text-amber-300 transition-colors"
+            className="text-xs font-semibold text-[#1ED760] hover:underline transition-colors"
           >
             Setlist Düzenle
           </button>
         </div>
 
         {setlistItems.length === 0 ? (
-          <div className="p-4 text-center text-xs text-slate-500 space-y-2">
+          <div className="p-4 text-center text-xs text-[#6A6A6A] space-y-2">
             <p>Bu setlistte henüz şarkı yok.</p>
             <button
               type="button"
               onClick={onOpenSetlists}
-              className="text-amber-400 hover:underline"
+              className="text-[#1ED760] font-semibold hover:underline"
             >
               Setlist oluştur
             </button>
@@ -621,12 +679,12 @@ export function LiveStageView({
               return (
                 <div
                   key={item.id}
-                  className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg bg-[#0A0B0E] border border-dashed border-white/10 text-slate-400"
+                  className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#121212] border border-dashed border-white/10 text-[#B3B3B3]"
                 >
-                  <Coffee className="w-3.5 h-3.5 text-amber-400/70 shrink-0" />
+                  <Coffee className="w-3.5 h-3.5 text-[#FFA42B] shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-slate-300 truncate">{item.label}</p>
-                    <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                    <p className="text-xs font-medium text-white truncate">{item.label}</p>
+                    <p className="text-[11px] font-mono text-[#6A6A6A] tabular-nums">
                       {formatDuration(item.durationSec)}
                     </p>
                   </div>
@@ -642,12 +700,12 @@ export function LiveStageView({
             return (
               <div
                 key={item.id}
-                className={`group flex items-center gap-2 px-3 py-2.5 rounded-lg border transition-colors ${
+                className={`group flex items-center gap-2 px-3 py-2.5 min-h-[56px] rounded-xl transition-colors ${
                   isCurrent
-                    ? 'bg-amber-500/15 border-amber-500/40 text-white'
+                    ? 'bg-[#282828] text-white'
                     : isNext
-                      ? 'bg-[#171A22] border-emerald-500/30 text-slate-100'
-                      : 'bg-transparent border-transparent hover:bg-white/[0.04] text-slate-300'
+                      ? 'bg-[#1F1F1F] border border-[#1DB954]/25 text-white'
+                      : 'bg-transparent hover:bg-[#242424]/70 text-[#B3B3B3]'
                 }`}
               >
                 <button
@@ -657,27 +715,35 @@ export function LiveStageView({
                   className="flex-1 min-w-0 text-left disabled:cursor-default"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-slate-500 tabular-nums w-5 shrink-0">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className={`text-sm truncate ${isCurrent ? 'font-semibold text-amber-300' : 'font-medium'}`}>
+                    {isCurrent ? (
+                      <span className="inline-flex items-end gap-[2px] h-3.5 w-5 justify-center shrink-0" aria-hidden="true">
+                        <span className={`w-[3px] h-full rounded-full bg-[#1ED760] eq-bar ${isScrollingActive ? '' : 'eq-bar-paused'}`} />
+                        <span className={`w-[3px] h-full rounded-full bg-[#1ED760] eq-bar eq-bar-2 ${isScrollingActive ? '' : 'eq-bar-paused'}`} />
+                        <span className={`w-[3px] h-full rounded-full bg-[#1ED760] eq-bar eq-bar-3 ${isScrollingActive ? '' : 'eq-bar-paused'}`} />
+                      </span>
+                    ) : (
+                      <span className="text-xs font-mono text-[#6A6A6A] tabular-nums w-5 shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                    )}
+                    <span className={`text-sm truncate ${isCurrent ? 'font-bold text-[#1ED760]' : 'font-medium text-white'}`}>
                       {song.title}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 pl-7 mt-0.5 text-xs text-slate-400 font-mono tabular-nums">
+                  <div className="flex items-center gap-1.5 pl-7 mt-0.5 text-xs text-[#B3B3B3] font-mono tabular-nums">
                     <span>{song.key}</span>
                     <span aria-hidden="true">·</span>
                     <span>{song.bpm} BPM</span>
                     {isCurrent && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-amber-400 font-sans font-semibold">Çalıyor</span>
+                        <span className="text-[#1ED760] font-sans font-semibold">Çalıyor</span>
                       </>
                     )}
                     {isNext && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-emerald-400 font-sans font-medium">Sıradaki</span>
+                        <span className="text-[#FFA42B] font-sans font-medium">Sıradaki</span>
                       </>
                     )}
                   </div>
@@ -689,10 +755,10 @@ export function LiveStageView({
                     onClick={() => handleCueNextSong(song.id)}
                     title="Sıradaki şarkı olarak işaretle"
                     aria-label={`${song.title} parçasını sıradaki yap`}
-                    className={`p-2 rounded-md text-xs transition-colors shrink-0 ${
+                    className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-xs transition-colors shrink-0 ${
                       isNext
-                        ? 'text-emerald-400 bg-emerald-500/15'
-                        : 'text-slate-500 hover:text-emerald-300 hover:bg-white/5'
+                        ? 'text-black bg-[#1DB954]'
+                        : 'text-[#6A6A6A] hover:text-white hover:bg-[#282828]'
                     }`}
                   >
                     <FastForward className="w-3.5 h-3.5" />
@@ -717,17 +783,19 @@ export function LiveStageView({
             aria-live="assertive"
             data-testid="active-stage-cue"
             className={`px-4 lg:px-6 py-3 flex items-center justify-between gap-4 border-b ${
+              stageLocked ? 'pt-safe' : ''
+            } ${
               band.liveState.cueType === 'urgent'
-                ? 'bg-rose-600 text-white border-rose-400/40'
+                ? 'bg-[#F15E6C] text-black border-black/15'
                 : band.liveState.cueType === 'warning'
-                  ? 'bg-amber-500 text-slate-950 border-amber-300/50'
-                  : 'bg-sky-500 text-slate-950 border-sky-300/50'
+                  ? 'bg-[#FFA42B] text-black border-black/15'
+                  : 'bg-[#539DF5] text-black border-black/15'
             }`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <Radio className="w-5 h-5 shrink-0" />
               <div className="min-w-0">
-                <span className="text-xs font-semibold opacity-80 block">
+                <span className="text-xs font-bold opacity-80 block">
                   Canlı Sahne İşareti ({band.leaderName})
                 </span>
                 <span className="text-base lg:text-lg font-display font-bold tracking-wide truncate block">
@@ -739,325 +807,389 @@ export function LiveStageView({
               type="button"
               onClick={handleClearCue}
               aria-label="Sahne işaretini kapat"
-              className="p-2 rounded-lg bg-black/15 hover:bg-black/25 transition-colors shrink-0"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-black/15 hover:bg-black/25 transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* NOW PLAYING + UP NEXT HEADER */}
-        <div className="px-4 lg:px-8 py-4 bg-[#12141A] border-b border-white/8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1
-                  data-testid="current-song-title"
-                  className="text-2xl lg:text-3xl font-display font-bold text-white tracking-tight truncate"
-                >
-                  {currentSong ? currentSong.title : 'Şarkı Seçilmedi'}
-                </h1>
-              </div>
-
-              {currentSong && (
-                <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 mt-1.5 text-sm text-slate-400">
-                  <span className="text-slate-200 font-medium">{currentSong.artist}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-amber-400 font-semibold" data-testid="current-song-key">
-                    Ton: {displayedKey}
-                    {transpose !== 0 && ` (${transpose > 0 ? `+${transpose}` : transpose})`}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-slate-200">{effectiveBpm} BPM</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{formatDuration(currentSong.durationSec)}</span>
-                  {currentSong.capo > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-300">Kapo {currentSong.capo}</span>
-                    </>
-                  )}
+        {/* NOW PLAYING + UP NEXT HEADER (Hidden in Stage Focus Lock) */}
+        {!stageLocked && (
+          <div className="px-4 lg:px-8 py-3.5 sm:py-4 bg-[#181818] border-b border-white/8">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1
+                    data-testid="current-song-title"
+                    className="text-xl sm:text-2xl lg:text-3xl font-display font-bold text-white tracking-tight truncate"
+                  >
+                    {currentSong ? currentSong.title : 'Şarkı Seçilmedi'}
+                  </h1>
                 </div>
-              )}
-            </div>
 
-            {/* UP NEXT COMPACT STRIP */}
-            <div className="flex items-center gap-3 shrink-0">
-              {nextSong ? (
-                <div
-                  data-testid="up-next-box"
-                  className="bg-[#0A0B0E] border border-white/10 rounded-lg px-3.5 py-2 min-w-[200px] max-w-[280px]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-400 font-medium">
-                    <span>Sıradaki Şarkı</span>
-                    <span className="font-mono text-slate-400 tabular-nums">
-                      {nextSong.key} · {nextSong.bpm} BPM
+                {currentSong && (
+                  <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mt-1 text-xs sm:text-sm text-[#B3B3B3]">
+                    <span className="text-white font-medium">{currentSong.artist}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums text-[#1ED760] font-bold" data-testid="current-song-key">
+                      Ton: {displayedKey}
+                      {transpose !== 0 && ` (${transpose > 0 ? `+${transpose}` : transpose})`}
                     </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums text-white">{effectiveBpm} BPM</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{formatDuration(currentSong.durationSec)}</span>
+                    {currentSong.capo > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-[#FFA42B]">Kapo {currentSong.capo}</span>
+                      </>
+                    )}
                   </div>
-                  <p className="text-sm font-semibold text-white truncate mt-0.5">{nextSong.title}</p>
-                </div>
-              ) : (
-                <div className="bg-[#0A0B0E] border border-white/8 rounded-lg px-3.5 py-2 text-xs text-slate-400">
-                  Setlist son parçası
-                </div>
-              )}
-
-              {/* Mobile Queue Drawer Trigger */}
-              <button
-                type="button"
-                onClick={() => setMobileQueueOpen(true)}
-                aria-label="Konser sırasını ve lider kontrollerini aç"
-                className="lg:hidden min-h-[44px] min-w-[44px] px-3 flex items-center justify-center gap-1.5 bg-[#1B1F29] border border-white/10 rounded-lg text-xs font-medium text-white whitespace-nowrap"
-              >
-                <ListMusic className="w-4 h-4 text-amber-400" />
-                <span>Sıra</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Stage Note Line */}
-          {currentSong?.stageNotes && (
-            <p className="mt-3 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-amber-200/90 leading-relaxed">
-              <span className="font-semibold text-amber-400 mr-1.5">Sahne Notu:</span>
-              {currentSong.stageNotes}
-            </p>
-          )}
-        </div>
-
-        {/* TELEPROMPTER & MUSICIAN CONTROLS TOOLBAR */}
-        <div className="px-4 lg:px-6 py-2 bg-[#0E1015] border-b border-white/8 space-y-2">
-          <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
-            {/* Left: Primary Auto-scroll & Speed Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={handleToggleScroll}
-                data-testid="toggle-scroll-btn"
-                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                  isScrollingActive
-                    ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                    : 'bg-white text-slate-950 hover:bg-slate-200'
-                }`}
-              >
-                {isScrollingActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                {isScrollingActive ? 'Duraklat' : 'Akışı Başlat'}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetScroll}
-                aria-label="Sözleri başa sar"
-                title="Başa Sar"
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-[#161922] hover:bg-[#1E222E] border border-white/10 text-slate-300 hover:text-white transition-colors shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Speed Stepper */}
-              <div className="flex items-center bg-[#161922] border border-white/10 rounded-lg overflow-hidden shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleAdjustSpeed(-0.2)}
-                  aria-label="Akış hızını azalt"
-                  className="min-h-[38px] px-2 text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-1.5 text-xs font-mono tabular-nums text-slate-200 whitespace-nowrap" data-testid="scroll-speed-value">
-                  {effectiveSpeed.toFixed(1)}x
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleAdjustSpeed(0.2)}
-                  aria-label="Akış hızını artır"
-                  className="min-h-[38px] px-2 text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                )}
               </div>
 
-              {/* Visual Metronome & Tap Tempo (desktop/tablet inline) */}
-              <div className="hidden md:flex items-center gap-1.5 bg-[#161922] border border-white/10 rounded-lg px-2.5 min-h-[38px] shrink-0">
+              {/* UP NEXT COMPACT STRIP */}
+              <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+                {nextSong ? (
+                  <div
+                    data-testid="up-next-box"
+                    className="flex-1 sm:flex-none bg-[#121212] border border-white/10 rounded-xl px-3.5 py-2 min-w-0 sm:min-w-[200px] sm:max-w-[280px]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#1ED760] font-semibold">
+                      <span>Sıradaki Şarkı</span>
+                      <span className="font-mono text-[#B3B3B3] tabular-nums shrink-0">
+                        {nextSong.key} · {nextSong.bpm} BPM
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-white truncate mt-0.5">{nextSong.title}</p>
+                  </div>
+                ) : (
+                  <div className="flex-1 sm:flex-none bg-[#121212] border border-white/8 rounded-xl px-3.5 py-2 text-xs text-[#B3B3B3]">
+                    Setlist son parçası
+                  </div>
+                )}
+
+                {/* Mobile Queue Drawer Trigger */}
                 <button
                   type="button"
-                  onClick={() => setMetronomeOn((v) => !v)}
-                  aria-pressed={metronomeOn}
-                  className={`text-xs font-medium whitespace-nowrap transition-colors ${
-                    metronomeOn ? 'text-amber-400' : 'text-slate-400 hover:text-white'
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setMobileQueueOpen(true);
+                  }}
+                  aria-label="Konser sırasını ve lider kontrollerini aç"
+                  className="lg:hidden min-h-[44px] min-w-[44px] px-3.5 flex items-center justify-center gap-1.5 bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                >
+                  <ListMusic className="w-4 h-4 text-[#1ED760]" />
+                  <span>Sıra</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Stage Note Line */}
+            {currentSong?.stageNotes && (
+              <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed">
+                <span className="font-semibold text-[#FFA42B] mr-1.5">Sahne Notu:</span>
+                {currentSong.stageNotes}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* TELEPROMPTER & MUSICIAN CONTROLS TOOLBAR (Hidden in Stage Focus Lock) */}
+        {!stageLocked && (
+          <div className="px-4 lg:px-6 py-2 bg-[#121212] border-b border-white/8 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
+              {/* Left: Primary Auto-scroll & Speed Controls */}
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleScroll}
+                  data-testid="toggle-scroll-btn"
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 sm:px-4 py-1.5 text-xs font-bold rounded-full transition-all whitespace-nowrap shrink-0 active:scale-[0.97] ${
+                    isScrollingActive
+                      ? 'bg-[#1ED760] text-black ring-2 ring-[#1DB954]/35'
+                      : 'bg-[#1DB954] hover:bg-[#1ED760] text-black'
                   }`}
                 >
-                  Metronom
+                  {isScrollingActive ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                  {isScrollingActive ? 'Duraklat' : 'Akışı Başlat'}
                 </button>
-                <div className="flex items-center gap-1 ml-0.5" aria-hidden="true">
-                  {[0, 1, 2, 3].map((b) => (
-                    <span
-                      key={b}
-                      className={`w-1.5 h-1.5 rounded-xs transition-transform duration-75 ${
-                        metronomeOn && beatIndex === b
-                          ? b === 0
-                            ? 'bg-amber-400 scale-125'
-                            : 'bg-emerald-400 scale-110'
-                          : 'bg-white/15'
-                      }`}
-                    />
-                  ))}
-                </div>
+
                 <button
                   type="button"
-                  onClick={handleTapTempo}
-                  className="ml-1 pl-1.5 border-l border-white/10 text-[11px] font-mono text-slate-300 hover:text-amber-300 whitespace-nowrap"
-                  title="Ritime dokunarak BPM ölç"
+                  onClick={handleResetScroll}
+                  aria-label="Sözleri başa sar"
+                  title="Başa Sar"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                 >
-                  Tap
+                  <RotateCcw className="w-3.5 h-3.5" />
                 </button>
+
+                {/* Speed Stepper */}
+                <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSpeed(-0.2)}
+                    aria-label="Akış hızını azalt"
+                    className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-1.5 text-xs font-mono tabular-nums text-white whitespace-nowrap" data-testid="scroll-speed-value">
+                    {effectiveSpeed.toFixed(1)}x
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSpeed(0.2)}
+                    aria-label="Akış hızını artır"
+                    className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Visual Metronome & Tap Tempo (desktop/tablet inline) */}
+                <div className="hidden md:flex items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setMetronomeOn((v) => !v);
+                    }}
+                    aria-pressed={metronomeOn}
+                    className={`text-xs font-semibold whitespace-nowrap transition-colors ${
+                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    Metronom
+                  </button>
+                  <div className="flex items-center gap-1 ml-0.5" aria-hidden="true">
+                    {[0, 1, 2, 3].map((b) => (
+                      <span
+                        key={b}
+                        className={`w-1.5 h-1.5 rounded-full transition-transform duration-75 ${
+                          metronomeOn && beatIndex === b
+                            ? b === 0
+                              ? 'bg-[#FFA42B] scale-125'
+                              : 'bg-[#1ED760] scale-110'
+                            : 'bg-white/15'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTapTempo}
+                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
+                    title="Ritime dokunarak BPM ölç"
+                  >
+                    Tap
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Mobile secondary settings toggle (keeps mobile toolbar strictly 1 compact row) */}
-            <button
-              type="button"
-              onClick={() => setMobileControlsOpen((v) => !v)}
-              aria-expanded={mobileControlsOpen}
-              className={`md:hidden inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                mobileControlsOpen || transpose !== 0 || metronomeOn
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                  : 'bg-[#161922] border-white/10 text-slate-300'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Ayarlar{transpose !== 0 ? ` (${transpose > 0 ? `+${transpose}` : transpose})` : ''}</span>
-            </button>
-
-            {/* Right: Personal Musician Controls (Desktop inline, Mobile expandable) */}
-            <div className={`${mobileControlsOpen ? 'flex w-full pt-1.5 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap md:flex-nowrap shrink-0`}>
-              {/* Mobile-only Metronome */}
-              <div className="flex md:hidden items-center gap-1.5 bg-[#161922] border border-white/10 rounded-lg px-2.5 min-h-[36px]">
+              {/* Mobile secondary settings toggle (keeps mobile toolbar compact) */}
+              <div className="flex items-center gap-1.5 md:hidden shrink-0">
+                {onToggleStageLock && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('medium');
+                      onToggleStageLock(true);
+                    }}
+                    aria-label="Sahne kilidini aç (tam ekran)"
+                    title="Sahne Kilidi"
+                    data-testid="stage-lock-btn"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setMetronomeOn((v) => !v)}
-                  aria-pressed={metronomeOn}
-                  className={`text-xs font-medium whitespace-nowrap ${
-                    metronomeOn ? 'text-amber-400' : 'text-slate-400'
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setMobileControlsOpen((v) => !v);
+                  }}
+                  aria-expanded={mobileControlsOpen}
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                    mobileControlsOpen || transpose !== 0 || metronomeOn
+                      ? 'bg-white text-black border-white'
+                      : 'bg-[#242424] border-white/10 text-white'
                   }`}
                 >
-                  Metronom
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Ayarlar{transpose !== 0 ? ` (${transpose > 0 ? `+${transpose}` : transpose})` : ''}</span>
                 </button>
-                <div className="flex items-center gap-1" aria-hidden="true">
-                  {[0, 1, 2, 3].map((b) => (
-                    <span
-                      key={b}
-                      className={`w-1.5 h-1.5 rounded-xs ${
-                        metronomeOn && beatIndex === b ? (b === 0 ? 'bg-amber-400' : 'bg-emerald-400') : 'bg-white/15'
+              </div>
+
+              {/* Right: Personal Musician Controls (Desktop inline, Mobile expandable) */}
+              <div className={`${mobileControlsOpen ? 'flex w-full pt-2 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap md:flex-nowrap shrink-0`}>
+                {/* Mobile-only Metronome */}
+                <div className="flex md:hidden items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setMetronomeOn((v) => !v);
+                    }}
+                    aria-pressed={metronomeOn}
+                    className={`text-xs font-semibold whitespace-nowrap ${
+                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3]'
+                    }`}
+                  >
+                    Metronom
+                  </button>
+                  <div className="flex items-center gap-1" aria-hidden="true">
+                    {[0, 1, 2, 3].map((b) => (
+                      <span
+                        key={b}
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          metronomeOn && beatIndex === b ? (b === 0 ? 'bg-[#FFA42B]' : 'bg-[#1ED760]') : 'bg-white/15'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTapTempo}
+                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white"
+                  >
+                    Tap
+                  </button>
+                </div>
+
+                {/* Personal Transpose */}
+                <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
+                  <span className="pl-2.5 pr-1 text-[11px] text-[#B3B3B3] whitespace-nowrap">Ton</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setTranspose((t) => Math.max(-6, t - 1));
+                    }}
+                    aria-label="Yarım ton düşür"
+                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setTranspose(0);
+                    }}
+                    title="Orijinal tona sıfırla"
+                    className="px-1 text-xs font-mono tabular-nums text-[#1ED760] font-bold min-w-[24px] text-center"
+                  >
+                    {transpose > 0 ? `+${transpose}` : transpose}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setTranspose((t) => Math.min(6, t + 1));
+                    }}
+                    aria-label="Yarım ton yükselt"
+                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* View Mode Segmented Control */}
+                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label="Görünüm modu">
+                  {(
+                    [
+                      { id: 'chords_lyrics', label: 'Akor+Söz' },
+                      { id: 'lyrics_only', label: 'Vokal' },
+                      { id: 'structure', label: 'Yapı' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        void triggerHaptic('light');
+                        setViewMode(m.id);
+                      }}
+                      className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
+                        viewMode === m.id ? 'bg-white text-black' : 'text-[#B3B3B3] hover:text-white'
                       }`}
-                    />
+                    >
+                      {m.label}
+                    </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleTapTempo}
-                  className="ml-1 pl-1.5 border-l border-white/10 text-[11px] font-mono text-slate-300"
-                >
-                  Tap
-                </button>
-              </div>
 
-              {/* Personal Transpose */}
-              <div className="flex items-center bg-[#161922] border border-white/10 rounded-lg overflow-hidden shrink-0">
-                <span className="pl-2 pr-1 text-[11px] text-slate-400 whitespace-nowrap">Ton</span>
-                <button
-                  type="button"
-                  onClick={() => setTranspose((t) => Math.max(-6, t - 1))}
-                  aria-label="Yarım ton düşür"
-                  className="min-h-[36px] px-1.5 text-slate-300 hover:bg-white/5 hover:text-white"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTranspose(0)}
-                  title="Orijinal tona sıfırla"
-                  className="px-1 text-xs font-mono tabular-nums text-amber-400 font-semibold min-w-[24px] text-center"
-                >
-                  {transpose > 0 ? `+${transpose}` : transpose}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTranspose((t) => Math.min(6, t + 1))}
-                  aria-label="Yarım ton yükselt"
-                  className="min-h-[36px] px-1.5 text-slate-300 hover:bg-white/5 hover:text-white"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                {/* Font Size Segmented Control */}
+                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label="Yazı boyutu">
+                  {(['sm', 'md', 'lg', 'xl'] as FontScale[]).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => {
+                        void triggerHaptic('light');
+                        setFontScale(sz);
+                      }}
+                      className={`min-h-[34px] px-2 py-1 text-xs font-mono uppercase rounded-full transition-colors ${
+                        fontScale === sz ? 'bg-white text-black font-bold' : 'text-[#B3B3B3] hover:text-white'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
 
-              {/* View Mode Segmented Control */}
-              <div className="flex items-center p-0.5 bg-[#161922] border border-white/10 rounded-lg shrink-0" role="group" aria-label="Görünüm modu">
-                {(
-                  [
-                    { id: 'chords_lyrics', label: 'Akor+Söz' },
-                    { id: 'lyrics_only', label: 'Vokal' },
-                    { id: 'structure', label: 'Yapı' },
-                  ] as const
-                ).map((m) => (
+                {/* Wake Lock Toggle */}
+                <button
+                  type="button"
+                  onClick={handleToggleWakeLock}
+                  title="Sahnedeyken telefon/tablet ekranının kapanmasını engelle"
+                  aria-label="Ekranı açık tut"
+                  aria-pressed={wakeLockActive}
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                    wakeLockActive
+                      ? 'bg-[#1DB954]/15 border-[#1DB954]/40 text-[#1ED760]'
+                      : 'bg-[#242424] border-white/10 text-[#B3B3B3] hover:text-white'
+                  }`}
+                >
+                  {wakeLockActive ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                  <span className="hidden 2xl:inline">Ekran Açık</span>
+                </button>
+
+                {/* Desktop Stage Lock Toggle */}
+                {onToggleStageLock && (
                   <button
-                    key={m.id}
                     type="button"
-                    onClick={() => setViewMode(m.id)}
-                    className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      viewMode === m.id ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                    onClick={() => {
+                      void triggerHaptic('medium');
+                      onToggleStageLock(true);
+                    }}
+                    title="Sahne Kilidi (Odak Modu)"
+                    aria-label="Sahne kilidini aç"
+                    className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                   >
-                    {m.label}
+                    <Maximize2 className="w-3.5 h-3.5" />
                   </button>
-                ))}
+                )}
               </div>
-
-              {/* Font Size Segmented Control */}
-              <div className="flex items-center p-0.5 bg-[#161922] border border-white/10 rounded-lg shrink-0" role="group" aria-label="Yazı boyutu">
-                {(['sm', 'md', 'lg', 'xl'] as FontScale[]).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setFontScale(sz)}
-                    className={`px-1.5 py-1.5 text-xs font-mono uppercase rounded-md transition-colors ${
-                      fontScale === sz ? 'bg-white/12 text-amber-300 font-semibold' : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
-
-              {/* Wake Lock Toggle */}
-              <button
-                type="button"
-                onClick={handleToggleWakeLock}
-                title="Sahnedeyken telefon/tablet ekranının kapanmasını engelle"
-                aria-label="Ekranı açık tut"
-                aria-pressed={wakeLockActive}
-                className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                  wakeLockActive
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                    : 'bg-[#161922] border-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
-                {wakeLockActive ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                <span className="hidden 2xl:inline">Ekran Açık</span>
-              </button>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Thin Scroll Progress Indicator */}
-        <div className="h-0.5 bg-white/5 w-full">
+        <div className="h-0.5 bg-white/5 w-full shrink-0">
           <div
-            className="h-full bg-amber-500 transition-[width] duration-150"
+            className="h-full bg-[#1DB954] transition-[width] duration-150"
             style={{ width: `${scrollProgress}%` }}
           />
         </div>
 
-        {wakeLockError && (
-          <div className="px-4 lg:px-8 py-1.5 bg-amber-500/10 text-amber-200 text-xs border-b border-amber-500/20">
+        {wakeLockError && !stageLocked && (
+          <div className="px-4 lg:px-8 py-1.5 bg-[#FFA42B]/10 text-[#FFA42B] text-xs border-b border-[#FFA42B]/25">
             {wakeLockError}
           </div>
         )}
@@ -1066,35 +1198,39 @@ export function LiveStageView({
         <div
           ref={scrollerRef}
           data-testid="teleprompter-canvas"
+          onTouchStart={handleTeleprompterTouchStart}
+          onTouchEnd={handleTeleprompterTouchEnd}
           onScroll={(e) => {
             const el = e.currentTarget;
             const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
             setScrollProgress(Math.min(100, Math.round((el.scrollTop / maxScroll) * 100)));
           }}
-          className="flex-1 overflow-y-auto px-5 sm:px-8 lg:px-14 py-6 pb-32 bg-[#0A0B0E]"
+          className={`flex-1 overflow-y-auto px-5 sm:px-8 lg:px-14 py-6 bg-[#0A0A0A] ${
+            stageLocked ? 'pt-safe pb-28' : 'pb-32'
+          }`}
         >
           {!currentSong ? (
             <div className="max-w-xl mx-auto py-16 text-center space-y-3">
-              <Music2 className="w-10 h-10 text-slate-600 mx-auto" />
+              <Music2 className="w-10 h-10 text-[#6A6A6A] mx-auto" />
               <h2 className="text-lg font-display font-semibold text-white">Henüz Çalan Şarkı Yok</h2>
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-[#B3B3B3]">
                 Repertuardan şarkı ekleyip bir setlist oluşturun, ardından sahneye çıkın.
               </p>
             </div>
           ) : viewMode === 'structure' ? (
             <div className="max-w-2xl space-y-4">
-              <h2 className="text-xs font-semibold text-slate-400 tracking-wide">
-                Şarkı Yapısı & Sahne Akışı (Davul / Bas Özeti)
+              <h2 className="text-xs font-semibold text-[#B3B3B3] tracking-wide">
+                Şarkı Yapısı &amp; Sahne Akışı (Davul / Bas Özeti)
               </h2>
               {parsedLines
                 .filter((l) => l.type === 'section' || l.type === 'comment')
                 .map((line, i) =>
                   line.type === 'section' ? (
                     <div key={i} className="pt-3 border-t border-white/8">
-                      <p className="text-lg font-display font-bold text-amber-400">{line.text}</p>
+                      <p className="text-lg font-display font-bold text-[#FFA42B]">{line.text}</p>
                     </div>
                   ) : (
-                    <p key={i} className="text-sm text-slate-300 pl-3">
+                    <p key={i} className="text-sm text-[#B3B3B3] pl-3">
                       {line.text}
                     </p>
                   ),
@@ -1110,7 +1246,7 @@ export function LiveStageView({
                 if (line.type === 'section') {
                   return (
                     <div key={lineIdx} className="pt-4 pb-1">
-                      <h3 className={`font-display font-bold tracking-wider uppercase text-amber-400 ${fontClasses.section}`}>
+                      <h3 className={`font-display font-bold tracking-wider uppercase text-[#FFA42B] ${fontClasses.section}`}>
                         {line.text}
                       </h3>
                     </div>
@@ -1121,7 +1257,7 @@ export function LiveStageView({
                   return (
                     <p
                       key={lineIdx}
-                      className="text-xs sm:text-sm font-medium text-sky-300/90 bg-sky-500/8 border border-sky-500/20 rounded-md px-3 py-1.5 inline-block"
+                      className="text-xs sm:text-sm font-medium text-[#539DF5] bg-[#539DF5]/10 border border-[#539DF5]/25 rounded-lg px-3 py-1.5 inline-block"
                     >
                       {line.text}
                     </p>
@@ -1132,7 +1268,7 @@ export function LiveStageView({
                 if (viewMode === 'lyrics_only') {
                   if (!line.text.trim()) return null;
                   return (
-                    <p key={lineIdx} className={`text-slate-100 font-medium tracking-[0.01em] ${fontClasses.lyric}`}>
+                    <p key={lineIdx} className={`text-white font-medium tracking-[0.01em] ${fontClasses.lyric}`}>
                       {line.text}
                     </p>
                   );
@@ -1150,7 +1286,7 @@ export function LiveStageView({
                         <span
                           key={tokIdx}
                           data-testid="chord-symbol"
-                          className={`font-mono font-bold text-amber-400 tracking-wide ${fontClasses.chord} ${
+                          className={`font-mono font-bold text-[#1ED760] tracking-wide ${fontClasses.chord} ${
                             tokIdx > 0 ? 'pl-5 border-l border-white/10' : ''
                           }`}
                         >
@@ -1170,12 +1306,12 @@ export function LiveStageView({
                         {hasChords && (
                           <span
                             data-testid="chord-symbol"
-                            className={`font-mono font-bold text-amber-400 leading-tight min-h-[1.25em] pr-2 select-none ${fontClasses.chord}`}
+                            className={`font-mono font-bold text-[#1ED760] leading-tight min-h-[1.25em] pr-2 select-none ${fontClasses.chord}`}
                           >
                             {tok.chord ?? '\u00A0'}
                           </span>
                         )}
-                        <span className={`text-slate-100 font-medium tracking-[0.01em] whitespace-pre-wrap ${fontClasses.lyric}`}>
+                        <span className={`text-white font-medium tracking-[0.01em] whitespace-pre-wrap ${fontClasses.lyric}`}>
                           {tok.lyric || (tok.chord ? '   ' : '')}
                         </span>
                       </span>
@@ -1186,12 +1322,12 @@ export function LiveStageView({
 
               {/* End of song quick advance for Leader */}
               {isLeader && nextSong && (
-                <div className="pt-12 mt-10 border-t border-white/10 flex items-center justify-between gap-4 flex-wrap">
+                <div className="pt-10 mt-10 border-t border-white/10 flex items-center justify-between gap-4 flex-wrap">
                   <div>
-                    <p className="text-xs text-slate-400">Sıradaki Şarkıya Geç</p>
+                    <p className="text-xs text-[#B3B3B3]">Sıradaki Şarkıya Geç</p>
                     <p className="text-lg font-display font-bold text-white">
                       {nextSong.title}{' '}
-                      <span className="text-sm font-mono font-normal text-amber-400">
+                      <span className="text-sm font-mono font-normal text-[#1ED760]">
                         ({nextSong.key} · {nextSong.bpm} BPM)
                       </span>
                     </p>
@@ -1199,7 +1335,7 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleSelectSongLive(nextSong.id)}
-                    className="inline-flex items-center gap-2 min-h-[48px] px-5 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-2 min-h-[48px] px-5 py-3 bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap"
                   >
                     Sıradakini Başlat
                     <ChevronRight className="w-4 h-4" />
@@ -1210,17 +1346,44 @@ export function LiveStageView({
           )}
         </div>
 
+        {/* Floating Stage Lock Controls */}
+        {stageLocked && onToggleStageLock && (
+          <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] left-4 right-4 z-40 flex items-center justify-between gap-3 pointer-events-none">
+            <button
+              type="button"
+              onClick={handleToggleScroll}
+              className="pointer-events-auto inline-flex items-center gap-2 min-h-[48px] px-4 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-xs sm:text-sm rounded-full shadow-2xl active:scale-[0.97]"
+            >
+              {isScrollingActive ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+              <span className="truncate max-w-[140px]">{currentSong?.title || (isScrollingActive ? 'Duraklat' : 'Başlat')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                void triggerHaptic('medium');
+                onToggleStageLock(false);
+              }}
+              data-testid="stage-unlock-btn"
+              className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[48px] px-4 py-2.5 bg-[#282828]/95 border border-white/15 text-white font-semibold text-xs sm:text-sm rounded-full shadow-2xl backdrop-blur-md"
+            >
+              <Minimize2 className="w-4 h-4 text-[#1ED760]" />
+              Kilidi Aç
+            </button>
+          </div>
+        )}
+
         {/* Follower Sync Footer Strip (only for members, compact) */}
-        {!isLeader && (
-          <div className="hidden sm:flex items-center justify-between px-6 py-2 bg-[#12141A] border-t border-white/8 text-xs text-slate-400">
+        {!isLeader && !stageLocked && (
+          <div className="hidden sm:flex items-center justify-between px-6 py-2 bg-[#181818] border-t border-white/8 text-xs text-[#B3B3B3]">
             <span className="flex items-center gap-2">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#6A6A6A]" />
               Lider akışına bağlı: {followLeaderScroll ? 'Açık' : 'Serbest Kaydırma'}
             </span>
             <button
               type="button"
               onClick={() => setFollowLeaderScroll((v) => !v)}
-              className="text-amber-400 hover:text-amber-300 font-medium"
+              className="text-[#1ED760] hover:underline font-semibold"
             >
               {followLeaderScroll ? 'Serbest Moda Geç' : 'Lideri Takip Et'}
             </button>
@@ -1229,21 +1392,23 @@ export function LiveStageView({
       </div>
 
       {/* DESKTOP RIGHT SIDEBAR: LEADER CONSOLE & SETLIST QUEUE */}
-      <aside className="hidden lg:flex lg:w-[340px] xl:w-[370px] shrink-0 flex-col bg-[#12141A] border-l border-white/8 min-h-0">
-        {queueSidebarContent}
-      </aside>
+      {!stageLocked && (
+        <aside className="hidden lg:flex lg:w-[340px] xl:w-[370px] shrink-0 flex-col bg-[#181818] border-l border-white/8 min-h-0">
+          {queueSidebarContent}
+        </aside>
+      )}
 
       {/* MOBILE QUEUE & LEADER DRAWER */}
       {mobileQueueOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/70 backdrop-blur-xs">
-          <div className="bg-[#12141A] border-t border-white/10 rounded-t-2xl max-h-[82vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/70 backdrop-blur-sm">
+          <div className="bg-[#181818] border-t border-white/10 rounded-t-2xl max-h-[85dvh] flex flex-col overflow-hidden pb-safe shadow-2xl">
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/8">
-              <span className="text-sm font-display font-semibold text-white">Sahne Kontrol & Konser Sırası</span>
+              <span className="text-sm font-display font-bold text-white">Sahne Kontrol &amp; Konser Sırası</span>
               <button
                 type="button"
                 onClick={() => setMobileQueueOpen(false)}
                 aria-label="Paneli kapat"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828]"
               >
                 <X className="w-5 h-5" />
               </button>
