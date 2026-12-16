@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "Band": {
+      "title": "Band",
+      "description": "A music band workspace controlled by a single leader with real-time live stage state.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Band display name."
+        },
+        "leaderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the band founder/leader."
+        },
+        "leaderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the leader."
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Shareable invite code used in WhatsApp invitations."
+        },
+        "activeSetlistId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Currently active concert setlist document ID."
+        },
+        "liveState": {
+          "type": "object",
+          "description": "Real-time live stage broadcast state controlled by the band leader."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "leaderId", "leaderName", "inviteCode", "activeSetlistId", "liveState", "createdAt", "updatedAt"]
+    },
+    "BandMember": {
+      "title": "BandMember",
+      "description": "An authorized musician belonging to a band.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["leader", "member"]
+        },
+        "instrument": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Indicates whether the band member currently has the stage screen active."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the member's most recent presence heartbeat."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "instrument", "inviteCode", "isOnline", "lastSeenAt", "joinedAt", "updatedAt"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "A song in the band repertoire with chords, lyrics, tempo, key, and stage notes.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "capo": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "stageNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "artist", "key", "bpm", "durationSec", "capo", "category", "stageNotes", "content", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Setlist": {
+      "title": "Setlist",
+      "description": "An ordered concert setlist containing repertoire songs and stage breaks.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "venue": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded ordered list (max 80) of songs and intermission breaks."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "venue", "date", "notes", "items", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InviteLookup": {
+      "title": "InviteLookup",
+      "description": "Exact-key invite code lookup document mapping an invite code to a band ID.",
+      "type": "object",
+      "properties": {
+        "bandId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bandName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "leaderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["bandId", "bandName", "leaderId", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile storing display preferences and joined band IDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "instrument": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "bandIds": {
+          "type": "array",
+          "description": "Bounded list (max 20) of band IDs the user belongs to."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "instrument", "bandIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/bands/{bandId}": {
+      "schema": { "$ref": "#/entities/Band" },
+      "description": "Band workspace and real-time live stage state."
+    },
+    "/bands/{bandId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/BandMember" },
+      "description": "Band member roster keyed by user UID."
+    },
+    "/bands/{bandId}/songs/{songId}": {
+      "schema": { "$ref": "#/entities/Song" },
+      "description": "Band song repertoire with chords, lyrics, and stage notes."
+    },
+    "/bands/{bandId}/setlists/{setlistId}": {
+      "schema": { "$ref": "#/entities/Setlist" },
+      "description": "Ordered concert setlists with breaks."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteLookup" },
+      "description": "Direct invite code lookup for joining a band via WhatsApp invite link."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and joined band index."
+    }
+  }
+}

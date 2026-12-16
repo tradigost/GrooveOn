@@ -1,0 +1,350 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isBandLeader(bandId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/bands/$(bandId)) &&
+        get(/databases/$(database)/documents/bands/$(bandId)).data.leaderId == request.auth.uid;
+    }
+
+    function isBandMember(bandId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/bands/$(bandId)/members/$(request.auth.uid));
+    }
+
+    function canAccessBand(bandId) {
+      return isBandLeader(bandId) || isBandMember(bandId);
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidLiveState(ls) {
+      return ls is map &&
+        ls.keys().hasAll([
+          'currentSongId', 'nextSongId', 'currentIndex',
+          'isScrolling', 'scrollSpeed', 'activeCue', 'cueType', 'cueTimestamp'
+        ]) &&
+        ls.keys().hasOnly([
+          'currentSongId', 'nextSongId', 'currentIndex',
+          'isScrolling', 'scrollSpeed', 'activeCue', 'cueType', 'cueTimestamp'
+        ]) &&
+        ls.currentSongId is string && ls.currentSongId.size() <= 128 &&
+        ls.nextSongId is string && ls.nextSongId.size() <= 128 &&
+        ls.currentIndex is int && ls.currentIndex >= -1 && ls.currentIndex <= 500 &&
+        ls.isScrolling is bool &&
+        (ls.scrollSpeed is int || ls.scrollSpeed is float) && ls.scrollSpeed >= 0.2 && ls.scrollSpeed <= 4.0 &&
+        ls.activeCue is string && ls.activeCue.size() <= 80 &&
+        ls.cueType in ['none', 'info', 'warning', 'urgent'] &&
+        (ls.cueTimestamp is int || ls.cueTimestamp is float) && ls.cueTimestamp >= 0;
+    }
+
+    function isValidBand(data) {
+      return data.keys().hasAll([
+          'name', 'leaderId', 'leaderName', 'inviteCode',
+          'activeSetlistId', 'liveState', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'leaderId', 'leaderName', 'inviteCode',
+          'activeSetlistId', 'liveState', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isValidId(data.leaderId) &&
+        data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 80 &&
+        isValidInviteCode(data.inviteCode) &&
+        data.activeSetlistId is string && data.activeSetlistId.size() <= 128 &&
+        isValidLiveState(data.liveState) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'instrument', 'inviteCode',
+          'isOnline', 'lastSeenAt', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'instrument', 'inviteCode',
+          'isOnline', 'lastSeenAt', 'joinedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['leader', 'member'] &&
+        data.instrument is string && data.instrument.size() >= 1 && data.instrument.size() <= 40 &&
+        isValidInviteCode(data.inviteCode) &&
+        data.isOnline is bool &&
+        data.lastSeenAt is timestamp &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSong(data) {
+      return data.keys().hasAll([
+          'title', 'artist', 'key', 'bpm', 'durationSec', 'capo',
+          'category', 'stageNotes', 'content', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'artist', 'key', 'bpm', 'durationSec', 'capo',
+          'category', 'stageNotes', 'content', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 100 &&
+        data.key is string && data.key.size() >= 1 && data.key.size() <= 12 &&
+        (data.bpm is int || data.bpm is float) && data.bpm >= 30 && data.bpm <= 260 &&
+        (data.durationSec is int || data.durationSec is float) && data.durationSec >= 10 && data.durationSec <= 3600 &&
+        (data.capo is int || data.capo is float) && data.capo >= 0 && data.capo <= 12 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.stageNotes is string && data.stageNotes.size() <= 500 &&
+        data.content is string && data.content.size() <= 25000 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSetlist(data) {
+      return data.keys().hasAll([
+          'name', 'venue', 'date', 'notes', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'venue', 'date', 'notes', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.venue is string && data.venue.size() <= 100 &&
+        data.date is string && data.date.size() <= 30 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.items is list && data.items.size() <= 80 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInviteLookup(data) {
+      return data.keys().hasAll(['bandId', 'bandName', 'leaderId', 'createdAt']) &&
+        data.keys().hasOnly(['bandId', 'bandName', 'leaderId', 'createdAt']) &&
+        isValidId(data.bandId) &&
+        data.bandName is string && data.bandName.size() >= 1 && data.bandName.size() <= 80 &&
+        isValidId(data.leaderId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'instrument', 'bandIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'instrument', 'bandIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.instrument is string && data.instrument.size() >= 1 && data.instrument.size() <= 40 &&
+        data.bandIds is list && data.bandIds.size() <= 20 &&
+        (data.bandIds.size() == 0 || data.bandIds[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ==================== /users/{userId} (PII Isolated) ====================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'instrument', 'bandIds', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ==================== /invites/{inviteCode} ====================
+    match /invites/{inviteCode} {
+      allow get: if isVerified() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidInviteCode(inviteCode) &&
+        isValidInviteLookup(incoming()) &&
+        incoming().leaderId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isBandLeader(incoming().bandId);
+      allow update: if false;
+      allow delete: if isVerified() &&
+        isValidInviteCode(inviteCode) &&
+        existing().leaderId == request.auth.uid;
+    }
+
+    // ==================== /bands/{bandId} ====================
+    match /bands/{bandId} {
+      allow get: if isSignedIn() && isValidId(bandId) && (
+        existing().leaderId == request.auth.uid || isBandMember(bandId)
+      );
+      allow list: if isSignedIn() && resource.data.leaderId == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(bandId) &&
+        isValidBand(incoming()) &&
+        incoming().leaderId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(bandId) &&
+        isValidBand(incoming()) &&
+        existing().leaderId == request.auth.uid &&
+        incoming().leaderId == existing().leaderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Broadcast live stage state / setlist activation
+          incoming().diff(existing()).affectedKeys().hasOnly(['liveState', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['liveState', 'activeSetlistId', 'updatedAt']) ||
+          // Action 2: Rotate WhatsApp invite code
+          incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'updatedAt']) ||
+          // Action 3: Rename band
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        );
+      allow delete: if isVerified() &&
+        isValidId(bandId) &&
+        existing().leaderId == request.auth.uid;
+
+      // ---------- /bands/{bandId}/members/{memberId} ----------
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(bandId) && isValidId(memberId) && canAccessBand(bandId);
+        allow list: if isSignedIn() && isValidId(bandId) && canAccessBand(bandId);
+        allow create: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidMember(incoming()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().lastSeenAt == request.time &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/bands/$(bandId)) && (
+            // Leader initializing own leader membership
+            (incoming().role == 'leader' && isBandLeader(bandId)) ||
+            // Member joining with valid active inviteCode
+            (incoming().role == 'member' &&
+              incoming().inviteCode == get(/databases/$(database)/documents/bands/$(bandId)).data.inviteCode)
+          );
+        allow update: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().inviteCode == existing().inviteCode &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time && (
+            // Tier 1: Leader updating a member's instrument
+            (isBandLeader(bandId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['instrument', 'updatedAt'])) ||
+            // Tier 2a: Member updating own name/instrument
+            (memberId == request.auth.uid && canAccessBand(bandId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'instrument', 'updatedAt'])) ||
+            // Tier 2b: Member/Leader updating own live online presence heartbeat
+            (memberId == request.auth.uid && canAccessBand(bandId) &&
+              incoming().lastSeenAt == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastSeenAt', 'updatedAt']))
+          );
+        allow delete: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(memberId) &&
+          existing().role != 'leader' && (
+            isBandLeader(bandId) || memberId == request.auth.uid
+          );
+      }
+
+      // ---------- /bands/{bandId}/songs/{songId} ----------
+      match /songs/{songId} {
+        allow get: if isSignedIn() && isValidId(bandId) && isValidId(songId) && canAccessBand(bandId);
+        allow list: if isSignedIn() && isValidId(bandId) && canAccessBand(bandId);
+        allow create: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(songId) &&
+          isValidSong(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isBandLeader(bandId);
+        allow update: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(songId) &&
+          isValidSong(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isBandLeader(bandId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'artist', 'key', 'bpm', 'durationSec', 'capo',
+            'category', 'stageNotes', 'content', 'updatedAt'
+          ]);
+        allow delete: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(songId) &&
+          isBandLeader(bandId);
+      }
+
+      // ---------- /bands/{bandId}/setlists/{setlistId} ----------
+      match /setlists/{setlistId} {
+        allow get: if isSignedIn() && isValidId(bandId) && isValidId(setlistId) && canAccessBand(bandId);
+        allow list: if isSignedIn() && isValidId(bandId) && canAccessBand(bandId);
+        allow create: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(setlistId) &&
+          isValidSetlist(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isBandLeader(bandId);
+        allow update: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(setlistId) &&
+          isValidSetlist(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isBandLeader(bandId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'venue', 'date', 'notes', 'items', 'updatedAt'
+          ]);
+        allow delete: if isVerified() &&
+          isValidId(bandId) &&
+          isValidId(setlistId) &&
+          isBandLeader(bandId);
+      }
+    }
+  }
+}

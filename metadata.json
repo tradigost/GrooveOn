@@ -1,0 +1,6 @@
+{
+  "name": "SahneAkışı",
+  "description": "Müzik grupları için canlı sahne yönetimi, anlık şarkı senkronizasyonu, kayan repertuar (teleprompter), konser setlisti oluşturma ve WhatsApp grup davet uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
