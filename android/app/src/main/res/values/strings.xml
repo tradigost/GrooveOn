@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GrooveOn</string>
+    <string name="title_activity_main">GrooveOn</string>
+    <string name="package_name">com.tradigost.grooveon</string>
+    <string name="custom_url_scheme">com.tradigost.grooveon</string>
+</resources>

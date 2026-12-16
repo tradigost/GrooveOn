@@ -7,12 +7,44 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --bg-canvas: #121212;
+  --bg-stage: #0A0A0A;
+  --bg-surface: #181818;
+  --bg-elevated: #242424;
+  --bg-sheet: #282828;
+  --border-divider: #2A2A2A;
+
+  --accent-primary: #1DB954;
+  --accent-hover: #1ED760;
+  --accent-pressed: #169C46;
+  --on-primary: #000000;
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #B3B3B3;
+  --text-muted: #6A6A6A;
+
+  --accent-chord: #1ED760;
+  --semantic-warning: #FFA42B;
+  --semantic-danger: #F15E6C;
+  --semantic-info: #539DF5;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #0A0B0E;
-    color: #F4F5F7;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     color-scheme: dark;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overscroll-behavior-y: none;
+    -webkit-touch-callout: none;
   }
 
   h1, h2, h3, .font-display {
@@ -24,23 +56,74 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Stage scrollbar */
+/* Mobile Safe Area Utilities (iPhone Notch / Dynamic Island / Home Indicator) */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pb-tab-safe {
+  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Spotify-style 3-bar Equalizer Animation for currently playing track */
+@keyframes groove-eq {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: groove-eq 0.9s ease-in-out infinite;
+}
+
+.eq-bar-2 {
+  animation-delay: 0.25s;
+}
+
+.eq-bar-3 {
+  animation-delay: 0.5s;
+}
+
+.eq-bar-paused {
+  animation: none;
+  transform: scaleY(0.55);
+}
+
+/* Subtle horizontal scrollbar hiding for chip shelves */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Spotify Dark Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0A0B0E;
+  background: #121212;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #272B36;
-  border-radius: 3px;
+  background: #2A2A2A;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3B4152;
+  background: #404040;
 }
 
 @media (prefers-reduced-motion: reduce) {

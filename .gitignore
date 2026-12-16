@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Capacitor Android & iOS native build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+ios/App/Pods/
+ios/DerivedData/
+*.keystore
+*.jks
