@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { ListMusic, MessageCircle, Music, Radio, Users, WifiOff } from 'lucide-react';
 import {
@@ -29,9 +29,16 @@ import type { Band, BandMember, BandRole, LiveStageState, NavTab, Setlist, Song 
 import { extractInviteCodeFromUrl } from './utils/mobileLinks';
 import { generateInviteCode } from './utils/musicTheory';
 import { LiveStageView } from './components/LiveStageView';
-import { RepertoireView } from './components/RepertoireView';
-import { SetlistBuilderView } from './components/SetlistBuilderView';
-import { BandInviteView } from './components/BandInviteView';
+
+const RepertoireView = lazy(() =>
+  import('./components/RepertoireView').then((m) => ({ default: m.RepertoireView })),
+);
+const SetlistBuilderView = lazy(() =>
+  import('./components/SetlistBuilderView').then((m) => ({ default: m.SetlistBuilderView })),
+);
+const BandInviteView = lazy(() =>
+  import('./components/BandInviteView').then((m) => ({ default: m.BandInviteView })),
+);
 
 const DEMO_STORAGE_KEY = 'sahneakisi_demo_state_v3';
 
@@ -516,7 +523,7 @@ export default function App() {
       {/* TOP BAR CONTRACT: Strictly 3 zones with safe-area padding */}
       {!hideShellChrome && (
         <header className="pt-safe shrink-0 bg-[#121212]/95 backdrop-blur-xl border-b border-white/8 z-30">
-          <div className="h-12 md:h-14 px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
+          <div className="h-12 md:h-14 landscape-compact-header px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
             {/* Zone 1: Brand wordmark + live green indicator */}
             <button
               type="button"
@@ -616,65 +623,74 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'repertoire' && (
-          <RepertoireView
-            songs={songs}
-            activeSetlist={activeSetlist}
-            effectiveRole={effectiveRole}
-            onSaveSong={handleSaveSong}
-            onDeleteSong={handleDeleteSong}
-            onAddSongToActiveSetlist={handleAddSongToActiveSetlist}
-            onPlaySongNow={handlePlaySongNow}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center bg-[#121212] text-sm text-[#B3B3B3]">
+              Yükleniyor...
+            </div>
+          }
+        >
+          {activeTab === 'repertoire' && (
+            <RepertoireView
+              songs={songs}
+              activeSetlist={activeSetlist}
+              effectiveRole={effectiveRole}
+              onSaveSong={handleSaveSong}
+              onDeleteSong={handleDeleteSong}
+              onAddSongToActiveSetlist={handleAddSongToActiveSetlist}
+              onPlaySongNow={handlePlaySongNow}
+            />
+          )}
 
-        {activeTab === 'setlists' && (
-          <SetlistBuilderView
-            setlists={setlists}
-            activeSetlistId={band.activeSetlistId}
-            songs={songs}
-            effectiveRole={effectiveRole}
-            onSaveSetlist={handleSaveSetlist}
-            onDeleteSetlist={handleDeleteSetlist}
-            onActivateSetlistForStage={handleActivateSetlistForStage}
-            onOpenRepertoire={() => handleSwitchTab('repertoire')}
-            onPreviewExampleSong={() => {
-              const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
-              if (!existing) {
-                handleSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
-              }
-              handlePlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
-            }}
-          />
-        )}
+          {activeTab === 'setlists' && (
+            <SetlistBuilderView
+              bandName={band.name}
+              setlists={setlists}
+              activeSetlistId={band.activeSetlistId}
+              songs={songs}
+              effectiveRole={effectiveRole}
+              onSaveSetlist={handleSaveSetlist}
+              onDeleteSetlist={handleDeleteSetlist}
+              onActivateSetlistForStage={handleActivateSetlistForStage}
+              onOpenRepertoire={() => handleSwitchTab('repertoire')}
+              onPreviewExampleSong={() => {
+                const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
+                if (!existing) {
+                  handleSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+                }
+                handlePlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
+              }}
+            />
+          )}
 
-        {activeTab === 'band' && (
-          <BandInviteView
-            band={band}
-            allUserBands={cloudBands}
-            members={members}
-            presenceNowMs={presenceNowMs}
-            effectiveRole={effectiveRole}
-            isCloudMode={isCloudMode}
-            userEmail={user?.email ?? null}
-            userName={user?.displayName ?? null}
-            userUid={user?.uid ?? null}
-            authBusy={authBusy}
-            pendingJoinCode={pendingJoinCode}
-            onGoogleSignIn={handleGoogleSignIn}
-            onSignOut={handleSignOut}
-            onCreateNewBand={handleCreateNewCloudBand}
-            onJoinByCode={handleJoinByCode}
-            onSelectBand={(id) => {
-              setActiveCloudBandId(id);
-              handleSwitchTab('stage');
-            }}
-            onRegenerateInviteCode={handleRegenerateInviteCode}
-            onUpdateMemberInstrument={handleUpdateMemberInstrument}
-            onRemoveMember={handleRemoveMember}
-            onAddDemoMember={handleAddDemoMember}
-          />
-        )}
+          {activeTab === 'band' && (
+            <BandInviteView
+              band={band}
+              allUserBands={cloudBands}
+              members={members}
+              presenceNowMs={presenceNowMs}
+              effectiveRole={effectiveRole}
+              isCloudMode={isCloudMode}
+              userEmail={user?.email ?? null}
+              userName={user?.displayName ?? null}
+              userUid={user?.uid ?? null}
+              authBusy={authBusy}
+              pendingJoinCode={pendingJoinCode}
+              onGoogleSignIn={handleGoogleSignIn}
+              onSignOut={handleSignOut}
+              onCreateNewBand={handleCreateNewCloudBand}
+              onJoinByCode={handleJoinByCode}
+              onSelectBand={(id) => {
+                setActiveCloudBandId(id);
+                handleSwitchTab('stage');
+              }}
+              onRegenerateInviteCode={handleRegenerateInviteCode}
+              onUpdateMemberInstrument={handleUpdateMemberInstrument}
+              onRemoveMember={handleRemoveMember}
+              onAddDemoMember={handleAddDemoMember}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* MOBILE BOTTOM TAB BAR (Spotify rule: active is crisp #FFFFFF, inactive is #B3B3B3, safe-area padded) */}
@@ -692,7 +708,7 @@ export default function App() {
                 type="button"
                 onClick={() => handleSwitchTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] landscape-compact-nav transition-colors ${
                   active ? 'text-white font-bold' : 'text-[#B3B3B3] hover:text-white'
                 }`}
               >

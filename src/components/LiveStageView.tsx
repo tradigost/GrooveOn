@@ -5,6 +5,7 @@ import {
   Coffee,
   Eye,
   FastForward,
+  Keyboard,
   ListMusic,
   Lock,
   Maximize2,
@@ -20,6 +21,8 @@ import {
   Shield,
   SlidersHorizontal,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -41,6 +44,8 @@ import {
   parseChordPro,
   transposeKey,
 } from '../utils/musicTheory';
+import { computeBeatIntervalMs, MetronomeAudioEngine } from '../utils/metronomeAudio';
+import { resolveStageShortcut, STAGE_SHORTCUT_LEGEND } from '../utils/stageShortcuts';
 import { summarizeBandPresence } from '../utils/presence';
 import { createWakeLockManager, triggerHaptic } from '../services/nativeBridge';
 
@@ -127,6 +132,8 @@ export function LiveStageView({
   const [localSpeed, setLocalSpeed] = useState(band.liveState.scrollSpeed || 1.0);
   const [followLeaderScroll, setFollowLeaderScroll] = useState(true);
   const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeSoundOn, setMetronomeSoundOn] = useState(false);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [beatIndex, setBeatIndex] = useState(0);
   const [tapTimestamps, setTapTimestamps] = useState<number[]>([]);
   const [overrideBpm, setOverrideBpm] = useState<number | null>(null);
@@ -149,6 +156,10 @@ export function LiveStageView({
   if (!wakeLockManagerRef.current) {
     wakeLockManagerRef.current = createWakeLockManager();
   }
+  const audioEngineRef = useRef<MetronomeAudioEngine | null>(null);
+  if (!audioEngineRef.current) {
+    audioEngineRef.current = new MetronomeAudioEngine();
+  }
   const lastSongIdRef = useRef<string>('');
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -161,11 +172,12 @@ export function LiveStageView({
 
   const effectiveSpeed = followLeaderScroll ? band.liveState.scrollSpeed || localSpeed : localSpeed;
 
-  // Reset scroll position & personal BPM override when active song changes
+  // Reset scroll position, count-in & personal BPM override when active song changes
   useEffect(() => {
     if (currentSong && currentSong.id !== lastSongIdRef.current) {
       lastSongIdRef.current = currentSong.id;
       setOverrideBpm(null);
+      setCountInBeat(null);
       setScrollProgress(0);
       if (scrollerRef.current) {
         scrollerRef.current.scrollTop = 0;
@@ -211,38 +223,147 @@ export function LiveStageView({
     return () => cancelAnimationFrame(rafId);
   }, [isScrollingActive, effectiveBpm, effectiveSpeed]);
 
-  // Visual silent metronome synced to BPM
+  // Visual + optional Web Audio metronome synced to BPM
   useEffect(() => {
     if (!metronomeOn) {
       setBeatIndex(0);
       return;
     }
-    const intervalMs = Math.max(220, Math.round(60000 / Math.max(40, effectiveBpm)));
+    const intervalMs = computeBeatIntervalMs(effectiveBpm);
+    if (metronomeSoundOn) {
+      audioEngineRef.current?.playClick(0, false);
+    }
+    let step = 0;
     const timer = window.setInterval(() => {
-      setBeatIndex((prev) => (prev + 1) % 4);
+      step = (step + 1) % 4;
+      setBeatIndex(step);
+      if (metronomeSoundOn) {
+        audioEngineRef.current?.playClick(step, false);
+      }
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [metronomeOn, effectiveBpm]);
+  }, [metronomeOn, metronomeSoundOn, effectiveBpm]);
 
-  // Spacebar shortcut for auto-scroll Play/Pause (ignored when typing in an input)
+  // 4-Beat Count-In before starting auto-scroll
+  const countInFinishRef = useRef<() => void>(() => {});
+  countInFinishRef.current = () => {
+    if (isLeader) {
+      if (!band.liveState.isScrolling) {
+        ensureWakeLockWhenScrolling(true);
+        onUpdateLiveState({
+          ...band.liveState,
+          isScrolling: true,
+          scrollSpeed: localSpeed,
+        });
+      }
+    } else {
+      ensureWakeLockWhenScrolling(true);
+      setLocalScrolling(true);
+    }
+  };
+
+  useEffect(() => {
+    if (countInBeat === null) return;
+    const intervalMs = computeBeatIntervalMs(effectiveBpm);
+    audioEngineRef.current?.playClick(countInBeat - 1, true);
+    void triggerHaptic(countInBeat === 1 ? 'medium' : 'light');
+
+    const timer = window.setTimeout(() => {
+      if (countInBeat < 4) {
+        setCountInBeat(countInBeat + 1);
+      } else {
+        setCountInBeat(null);
+        countInFinishRef.current();
+      }
+    }, intervalMs);
+    return () => window.clearTimeout(timer);
+  }, [countInBeat, effectiveBpm]);
+
+  // Bluetooth Pedal & Keyboard Shortcuts (uses ref so listener never churns)
+  const shortcutHandlersRef = useRef<(action: NonNullable<ReturnType<typeof resolveStageShortcut>>) => void>(() => {});
+  shortcutHandlersRef.current = (action) => {
+    switch (action) {
+      case 'toggle_scroll':
+        handleToggleScroll();
+        break;
+      case 'next_song':
+        handleStepSong(1);
+        break;
+      case 'prev_song':
+        handleStepSong(-1);
+        break;
+      case 'page_down':
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollBy({
+            top: Math.max(120, Math.round(scrollerRef.current.clientHeight * 0.65)),
+            behavior: 'smooth',
+          });
+        }
+        break;
+      case 'page_up':
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollBy({
+            top: -Math.max(120, Math.round(scrollerRef.current.clientHeight * 0.65)),
+            behavior: 'smooth',
+          });
+        }
+        break;
+      case 'reset_scroll':
+        handleResetScroll();
+        break;
+      case 'speed_up':
+        handleAdjustSpeed(0.2);
+        break;
+      case 'speed_down':
+        handleAdjustSpeed(-0.2);
+        break;
+      case 'toggle_stage_lock':
+        if (onToggleStageLock) {
+          void triggerHaptic('medium');
+          onToggleStageLock(!stageLocked);
+        }
+        break;
+      case 'escape':
+        if (countInBeat !== null) {
+          setCountInBeat(null);
+        } else if (mobileQueueOpen) {
+          setMobileQueueOpen(false);
+        } else if (stageLocked && onToggleStageLock) {
+          onToggleStageLock(false);
+        }
+        break;
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleToggleScroll();
-      }
+      const action = resolveStageShortcut({
+        code: e.code,
+        key: e.key,
+        repeat: e.repeat,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        targetTagName: target?.tagName,
+        targetIsContentEditable: target?.isContentEditable,
+      });
+      if (!action) return;
+      e.preventDefault();
+      shortcutHandlersRef.current(action);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
-  // Clean up Wake Lock on unmount
+  // Clean up Wake Lock and Web Audio context on unmount
   useEffect(() => {
     return () => {
       if (wakeLockManagerRef.current) {
         void wakeLockManagerRef.current.release();
+      }
+      if (audioEngineRef.current) {
+        audioEngineRef.current.dispose();
       }
     };
   }, []);
@@ -396,6 +517,28 @@ export function LiveStageView({
     if (computed) {
       setOverrideBpm(computed);
     }
+  }
+
+  function handleToggleMetronomeSound() {
+    void triggerHaptic('light');
+    audioEngineRef.current?.unlock();
+    setMetronomeSoundOn((prev) => {
+      const next = !prev;
+      if (next && !metronomeOn) {
+        setMetronomeOn(true);
+      }
+      return next;
+    });
+  }
+
+  function handleStartCountIn() {
+    void triggerHaptic('medium');
+    audioEngineRef.current?.unlock();
+    if (countInBeat !== null) {
+      setCountInBeat(null);
+      return;
+    }
+    setCountInBeat(1);
   }
 
   async function handleToggleWakeLock() {
@@ -816,13 +959,13 @@ export function LiveStageView({
 
         {/* NOW PLAYING + UP NEXT HEADER (Hidden in Stage Focus Lock) */}
         {!stageLocked && (
-          <div className="px-4 lg:px-8 py-3.5 sm:py-4 bg-[#181818] border-b border-white/8">
+          <div className="px-4 lg:px-8 py-3.5 sm:py-4 landscape-stage-header bg-[#181818] border-b border-white/8">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h1
                     data-testid="current-song-title"
-                    className="text-xl sm:text-2xl lg:text-3xl font-display font-bold text-white tracking-tight truncate"
+                    className="text-xl sm:text-2xl lg:text-3xl landscape-stage-title font-display font-bold text-white tracking-tight truncate"
                   >
                     {currentSong ? currentSong.title : 'Şarkı Seçilmedi'}
                   </h1>
@@ -887,9 +1030,9 @@ export function LiveStageView({
               </div>
             </div>
 
-            {/* Stage Note Line */}
+            {/* Stage Note Line (Hidden in short landscape mode for maximum lyric space) */}
             {currentSong?.stageNotes && (
-              <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed">
+              <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed landscape-hide-note">
                 <span className="font-semibold text-[#FFA42B] mr-1.5">Sahne Notu:</span>
                 {currentSong.stageNotes}
               </p>
@@ -899,7 +1042,7 @@ export function LiveStageView({
 
         {/* TELEPROMPTER & MUSICIAN CONTROLS TOOLBAR (Hidden in Stage Focus Lock) */}
         {!stageLocked && (
-          <div className="px-4 lg:px-6 py-2 bg-[#121212] border-b border-white/8 space-y-2">
+          <div className="px-4 lg:px-6 py-2 landscape-toolbar bg-[#121212] border-b border-white/8 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
               {/* Left: Primary Auto-scroll & Speed Controls */}
               <div className="flex items-center gap-1.5 sm:gap-2">
@@ -949,45 +1092,6 @@ export function LiveStageView({
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
-
-                {/* Visual Metronome & Tap Tempo (desktop/tablet inline) */}
-                <div className="hidden md:flex items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px] shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void triggerHaptic('light');
-                      setMetronomeOn((v) => !v);
-                    }}
-                    aria-pressed={metronomeOn}
-                    className={`text-xs font-semibold whitespace-nowrap transition-colors ${
-                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
-                    }`}
-                  >
-                    Metronom
-                  </button>
-                  <div className="flex items-center gap-1 ml-0.5" aria-hidden="true">
-                    {[0, 1, 2, 3].map((b) => (
-                      <span
-                        key={b}
-                        className={`w-1.5 h-1.5 rounded-full transition-transform duration-75 ${
-                          metronomeOn && beatIndex === b
-                            ? b === 0
-                              ? 'bg-[#FFA42B] scale-125'
-                              : 'bg-[#1ED760] scale-110'
-                            : 'bg-white/15'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleTapTempo}
-                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
-                    title="Ritime dokunarak BPM ölç"
-                  >
-                    Tap
-                  </button>
-                </div>
               </div>
 
               {/* Mobile secondary settings toggle (keeps mobile toolbar compact) */}
@@ -1014,8 +1118,9 @@ export function LiveStageView({
                     setMobileControlsOpen((v) => !v);
                   }}
                   aria-expanded={mobileControlsOpen}
+                  data-testid="mobile-stage-settings-btn"
                   className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
-                    mobileControlsOpen || transpose !== 0 || metronomeOn
+                    mobileControlsOpen || transpose !== 0 || metronomeOn || metronomeSoundOn
                       ? 'bg-white text-black border-white'
                       : 'bg-[#242424] border-white/10 text-white'
                   }`}
@@ -1026,9 +1131,9 @@ export function LiveStageView({
               </div>
 
               {/* Right: Personal Musician Controls (Desktop inline, Mobile expandable) */}
-              <div className={`${mobileControlsOpen ? 'flex w-full pt-2 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap md:flex-nowrap shrink-0`}>
-                {/* Mobile-only Metronome */}
-                <div className="flex md:hidden items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px]">
+              <div className={`${mobileControlsOpen ? 'flex w-full pt-2 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0`}>
+                {/* Unified Metronome, Web Audio Click, 4-Beat Count-In & Tap Tempo */}
+                <div className="flex items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px] shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1036,8 +1141,8 @@ export function LiveStageView({
                       setMetronomeOn((v) => !v);
                     }}
                     aria-pressed={metronomeOn}
-                    className={`text-xs font-semibold whitespace-nowrap ${
-                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3]'
+                    className={`text-xs font-semibold whitespace-nowrap transition-colors ${
+                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
                     Metronom
@@ -1046,16 +1151,47 @@ export function LiveStageView({
                     {[0, 1, 2, 3].map((b) => (
                       <span
                         key={b}
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          metronomeOn && beatIndex === b ? (b === 0 ? 'bg-[#FFA42B]' : 'bg-[#1ED760]') : 'bg-white/15'
+                        className={`w-1.5 h-1.5 rounded-full transition-transform duration-75 ${
+                          metronomeOn && beatIndex === b
+                            ? b === 0
+                              ? 'bg-[#FFA42B] scale-125'
+                              : 'bg-[#1ED760] scale-110'
+                            : 'bg-white/15'
                         }`}
                       />
                     ))}
                   </div>
                   <button
                     type="button"
+                    onClick={handleToggleMetronomeSound}
+                    aria-pressed={metronomeSoundOn}
+                    aria-label="Sesli metronom klikini aç veya kapat"
+                    title="Sesli Klik (Web Audio)"
+                    data-testid="metronome-sound-toggle"
+                    className={`p-1.5 rounded-full transition-colors ${
+                      metronomeSoundOn ? 'text-[#1ED760] bg-[#1DB954]/15' : 'text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    {metronomeSoundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartCountIn}
+                    data-testid="count-in-btn"
+                    title="4 vuruş sayım (1-2-3-4) sonrası akışı başlat"
+                    className={`px-2 py-1 rounded-full text-[11px] font-mono font-bold transition-colors whitespace-nowrap ${
+                      countInBeat !== null
+                        ? 'bg-[#FFA42B] text-black'
+                        : 'bg-[#181818] text-white hover:bg-[#1DB954] hover:text-black'
+                    }`}
+                  >
+                    1-2-3-4
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleTapTempo}
-                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white"
+                    className="pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
+                    title="Ritime dokunarak BPM ölç"
                   >
                     Tap
                   </button>
@@ -1168,12 +1304,27 @@ export function LiveStageView({
                       void triggerHaptic('medium');
                       onToggleStageLock(true);
                     }}
-                    title="Sahne Kilidi (Odak Modu)"
+                    title="Sahne Kilidi (Odak Modu · Kısayol: L)"
                     aria-label="Sahne kilidini aç"
                     className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                   </button>
+                )}
+
+                {/* Mobile Bluetooth Pedal & Keyboard Shortcut Legend */}
+                {mobileControlsOpen && (
+                  <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center flex-wrap gap-1.5 text-[11px] text-[#B3B3B3]">
+                    <span className="inline-flex items-center gap-1 text-white font-semibold mr-1">
+                      <Keyboard className="w-3 h-3 text-[#1ED760]" />
+                      Pedal / Klavye:
+                    </span>
+                    {STAGE_SHORTCUT_LEGEND.slice(0, 4).map((sc) => (
+                      <span key={sc.keys} className="px-2 py-0.5 rounded-full bg-[#181818] border border-white/8">
+                        <strong className="font-mono text-[#1ED760]">{sc.keys}</strong> {sc.label}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
@@ -1415,6 +1566,35 @@ export function LiveStageView({
             </div>
             <div className="flex-1 overflow-y-auto">{queueSidebarContent}</div>
           </div>
+        </div>
+      )}
+      {/* 4-Beat Count-In Visual Stage Overlay */}
+      {countInBeat !== null && (
+        <div
+          role="status"
+          aria-live="assertive"
+          data-testid="count-in-overlay"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-6"
+        >
+          <p className="text-xs font-mono uppercase tracking-[0.2em] text-[#1ED760] mb-3">
+            4'lük Sayım · {effectiveBpm} BPM
+          </p>
+          <div
+            className={`w-36 h-36 rounded-full flex items-center justify-center font-display text-7xl font-extrabold shadow-2xl border-4 transition-transform ${
+              countInBeat === 1
+                ? 'bg-[#FFA42B] text-black border-white/30 scale-105'
+                : 'bg-[#1DB954] text-black border-white/20'
+            }`}
+          >
+            {countInBeat}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCountInBeat(null)}
+            className="mt-6 min-h-[44px] px-5 py-2 text-xs font-semibold bg-[#282828] hover:bg-[#333333] text-white rounded-full border border-white/15"
+          >
+            Sayımı İptal Et
+          </button>
         </div>
       )}
     </div>

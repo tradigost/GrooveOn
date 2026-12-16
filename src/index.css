@@ -126,6 +126,38 @@
   background: #404040;
 }
 
+/* Landscape phone music-stand optimization (e.g. 844x390) */
+@media (orientation: landscape) and (max-height: 500px) {
+  .landscape-compact-header {
+    height: 2.5rem;
+  }
+
+  .landscape-compact-nav {
+    min-height: 44px;
+    padding-top: 0.125rem;
+    padding-bottom: 0.125rem;
+  }
+
+  .landscape-stage-header {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .landscape-stage-title {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+  }
+
+  .landscape-toolbar {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+
+  .landscape-hide-note {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

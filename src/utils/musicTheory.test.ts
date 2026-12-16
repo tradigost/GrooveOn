@@ -125,3 +125,18 @@ test('calculateTapBpm and computeScrollVelocityPxPerSec compute stable tempo mat
   assert.equal(calculateTapBpm([1000]), null);
   assert.ok(computeScrollVelocityPxPerSec(120, 1.5) > computeScrollVelocityPxPerSec(120, 1.0));
 });
+
+test('musicTheory handles octave roundtrip, empty/comment ChordPro, and duration clamping', () => {
+  assert.equal(transposeChord('F#m7/C#', 12), 'F#m7/C#');
+  assert.equal(transposeChord('Bb', -12), 'Bb');
+  assert.deepEqual(parseChordPro('   \n  '), []);
+
+  const commentOnly = parseChordPro('> Sadece davul sayar\n[Giriş]\n', 2);
+  assert.equal(commentOnly[0].type, 'comment');
+  assert.equal(commentOnly[0].text, 'Sadece davul sayar');
+  assert.equal(commentOnly[1].type, 'section');
+
+  assert.equal(parseDurationInput(''), 210);
+  assert.equal(parseDurationInput('2'), 10);
+  assert.equal(parseDurationInput('99999'), 3600);
+});

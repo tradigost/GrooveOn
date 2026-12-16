@@ -1,11 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { BookOpen, ListPlus, Music2, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react';
 import { SONG_CATEGORIES, type BandRole, type Setlist, type Song } from '../types';
 import { formatDuration } from '../utils/musicTheory';
 import { PUBLIC_DOMAIN_EXAMPLE_SONG } from '../data/songTemplates';
 import { triggerHaptic } from '../services/nativeBridge';
-import { SongEditorModal } from './SongEditorModal';
-import { SongFormatGuideModal } from './SongFormatGuideModal';
+
+const SongEditorModal = lazy(() =>
+  import('./SongEditorModal').then((m) => ({ default: m.SongEditorModal })),
+);
+const SongFormatGuideModal = lazy(() =>
+  import('./SongFormatGuideModal').then((m) => ({ default: m.SongFormatGuideModal })),
+);
 
 interface RepertoireViewProps {
   songs: Song[];
@@ -311,42 +316,44 @@ export function RepertoireView({
         )}
       </div>
 
-      {editingSong !== undefined && (
-        <SongEditorModal
-          song={editingSong}
-          onSave={(saved, isNew) => {
-            onSaveSong(saved, isNew);
-            setEditingSong(undefined);
-          }}
-          onClose={() => setEditingSong(undefined)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {editingSong !== undefined && (
+          <SongEditorModal
+            song={editingSong}
+            onSave={(saved, isNew) => {
+              onSaveSong(saved, isNew);
+              setEditingSong(undefined);
+            }}
+            onClose={() => setEditingSong(undefined)}
+          />
+        )}
 
-      {guideOpen && (
-        <SongFormatGuideModal
-          onClose={() => setGuideOpen(false)}
-          onStartNewWithTemplate={
-            isLeader
-              ? () => {
-                  setGuideOpen(false);
-                  setEditingSong(null);
-                }
-              : undefined
-          }
-          onPreviewExampleOnStage={
-            isLeader
-              ? () => {
-                  const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
-                  if (!existing) {
-                    onSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+        {guideOpen && (
+          <SongFormatGuideModal
+            onClose={() => setGuideOpen(false)}
+            onStartNewWithTemplate={
+              isLeader
+                ? () => {
+                    setGuideOpen(false);
+                    setEditingSong(null);
                   }
-                  onPlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
-                  setGuideOpen(false);
-                }
-              : undefined
-          }
-        />
-      )}
+                : undefined
+            }
+            onPreviewExampleOnStage={
+              isLeader
+                ? () => {
+                    const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
+                    if (!existing) {
+                      onSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+                    }
+                    onPlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
+                    setGuideOpen(false);
+                  }
+                : undefined
+            }
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
