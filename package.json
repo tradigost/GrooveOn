@@ -10,7 +10,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx --test src/utils/musicTheory.test.ts src/utils/presence.test.ts src/utils/mobileLinks.test.ts src/utils/stageShortcuts.test.ts src/utils/metronomeAudio.test.ts src/utils/setlistPrint.test.ts",
+    "test": "tsx --test src/utils/musicTheory.test.ts src/utils/presence.test.ts src/utils/mobileLinks.test.ts src/utils/stageShortcuts.test.ts src/utils/metronomeAudio.test.ts src/utils/setlistPrint.test.ts src/utils/authErrors.test.ts",
     "test:e2e": "python3 e2e/mobile_e2e.py",
     "cap:sync": "npm run build && npx cap sync",
     "cap:android": "npm run build && npx cap sync android",

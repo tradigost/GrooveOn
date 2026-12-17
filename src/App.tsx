@@ -26,8 +26,9 @@ import { initNativeShell, triggerHaptic } from './services/nativeBridge';
 import { SEED_BAND, SEED_MEMBERS, SEED_SETLISTS, SEED_SONGS } from './data/seedBandData';
 import { PUBLIC_DOMAIN_EXAMPLE_SONG } from './data/songTemplates';
 import type { Band, BandMember, BandRole, LiveStageState, NavTab, Setlist, Song } from './types';
+import { formatFirebaseAuthError, formatFirestoreJoinError } from './utils/authErrors';
 import { extractInviteCodeFromUrl } from './utils/mobileLinks';
-import { generateInviteCode } from './utils/musicTheory';
+import { generateInviteCode, isValidInviteCode, normalizeInviteCode } from './utils/musicTheory';
 import { LiveStageView } from './components/LiveStageView';
 
 const RepertoireView = lazy(() =>
@@ -41,6 +42,28 @@ const BandInviteView = lazy(() =>
 );
 
 const DEMO_STORAGE_KEY = 'sahneakisi_demo_state_v3';
+const PENDING_JOIN_STORAGE_KEY = 'grooveon_pending_join_code';
+
+function readInitialInviteCode(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const fromUrl = extractInviteCodeFromUrl(window.location.href);
+    if (fromUrl) {
+      window.sessionStorage.setItem(PENDING_JOIN_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    const stored = window.sessionStorage.getItem(PENDING_JOIN_STORAGE_KEY);
+    if (stored) {
+      const normalized = normalizeInviteCode(stored);
+      if (isValidInviteCode(normalized)) {
+        return normalized;
+      }
+    }
+  } catch {
+    // Ignore URL/storage access issues
+  }
+  return '';
+}
 
 interface DemoSnapshot {
   band: Band;
@@ -71,6 +94,7 @@ function loadDemoState(): DemoSnapshot {
 
 export default function App() {
   const initialDemo = useMemo(() => loadDemoState(), []);
+  const initialJoinCode = useMemo(() => readInitialInviteCode(), []);
 
   // Auth & Cloud State
   const [authReady, setAuthReady] = useState(false);
@@ -93,8 +117,8 @@ export default function App() {
   const [demoRolePreview, setDemoRolePreview] = useState<BandRole>('leader');
 
   // Navigation, Connectivity, Stage Lock & Deep Links
-  const [activeTab, setActiveTab] = useState<NavTab>('stage');
-  const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => (initialJoinCode ? 'band' : 'stage'));
+  const [pendingJoinCode, setPendingJoinCode] = useState<string>(() => initialJoinCode);
   const [toastMessage, setToastMessage] = useState<string>('');
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
   const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -106,7 +130,12 @@ export default function App() {
   activeTabRef.current = activeTab;
   const stageLockedRef = useRef<boolean>(stageLocked);
   stageLockedRef.current = stageLocked;
+  const pendingJoinCodeRef = useRef<string>(pendingJoinCode);
+  pendingJoinCodeRef.current = pendingJoinCode;
+  const demoSnapshotRef = useRef({ band: demoBand, songs: demoSongs, setlists: demoSetlists });
+  demoSnapshotRef.current = { band: demoBand, songs: demoSongs, setlists: demoSetlists };
 
+  const isAuthenticated = Boolean(user);
   const isCloudMode = Boolean(user && cloudBand);
 
   const band = isCloudMode && cloudBand ? cloudBand : demoBand;
@@ -148,6 +177,19 @@ export default function App() {
     }
   }, [isCloudMode, demoBand, demoSongs, demoSetlists, demoMembers]);
 
+  // Persist pending WhatsApp/deep-link invite code across OAuth redirects
+  useEffect(() => {
+    try {
+      if (pendingJoinCode) {
+        window.sessionStorage.setItem(PENDING_JOIN_STORAGE_KEY, pendingJoinCode);
+      } else {
+        window.sessionStorage.removeItem(PENDING_JOIN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pendingJoinCode]);
+
   // Network connectivity listener (shows unobtrusive offline stage banner)
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -158,15 +200,6 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
-
-  // Detect ?join=INVITE_CODE or /join/INVITE_CODE in URL (WhatsApp invite arrival)
-  useEffect(() => {
-    const code = extractInviteCodeFromUrl(window.location.href);
-    if (code) {
-      setPendingJoinCode(code);
-      setActiveTab('band');
-    }
   }, []);
 
   // Capacitor Native Shell: StatusBar, SplashScreen, Deep Links (grooveon://join/...) & Android Back Button
@@ -199,7 +232,11 @@ export default function App() {
     void completeGoogleRedirectSignIn().then(({ user: redirectUser, error }) => {
       if (!active) return;
       if (error) {
-        setAuthError('Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.');
+        const msg = formatFirebaseAuthError(
+          error,
+          typeof window !== 'undefined' ? window.location.hostname : '',
+        );
+        if (msg) setAuthError(msg);
       } else if (redirectUser) {
         showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
       }
@@ -209,7 +246,7 @@ export default function App() {
     };
   }, []);
 
-  // Firebase Auth Readiness Gate
+  // Firebase Auth Readiness Gate (single subscription; reads refs to avoid re-subscribing on join)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -227,25 +264,31 @@ export default function App() {
         if (userBands.length > 0) {
           setCloudBands(userBands);
           setActiveCloudBandId(userBands[0].id);
-        } else if (!pendingJoinCode) {
+        } else if (!pendingJoinCodeRef.current) {
+          const snapshot = demoSnapshotRef.current;
           // Bootstrap a first cloud band from current demo repertoire so the leader is ready immediately
           const created = await createCloudBand({
-            bandName: demoBand.name,
+            bandName: snapshot.band.name,
             leaderName: nextUser.displayName || 'Grup Lideri',
             instrument: 'Elektro Gitar',
-            initialSongs: demoSongs,
-            initialSetlists: demoSetlists,
+            initialSongs: snapshot.songs,
+            initialSetlists: snapshot.setlists,
           });
           setCloudBands([created]);
           setActiveCloudBandId(created.id);
         }
       } catch (err) {
         console.error('Cloud band init error:', err);
-        setAuthError('Bulut grubu yüklenirken bir sorun oluştu.');
+        const formatted = formatFirestoreJoinError(err);
+        setAuthError(
+          formatted.includes('Gruba katılırken')
+            ? 'Bulut grubu yüklenirken bir sorun oluştu. İnternet bağlantınızı ve oturumunuzu kontrol edin.'
+            : formatted,
+        );
       }
     });
     return unsub;
-  }, [pendingJoinCode]);
+  }, []);
 
   // Real-time Firestore subscriptions for active cloud band
   useEffect(() => {
@@ -312,9 +355,12 @@ export default function App() {
         showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Giriş tamamlanamadı.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Google ile giriş yapılamadı. Tarayıcı açılır pencere iznini veya yönlendirmeyi kontrol edin.');
+      const msg = formatFirebaseAuthError(
+        err,
+        typeof window !== 'undefined' ? window.location.hostname : '',
+      );
+      if (msg) {
+        setAuthError(msg);
       }
     } finally {
       setAuthBusy(false);
@@ -346,12 +392,25 @@ export default function App() {
       displayName,
       instrument,
     });
+    setCloudBand(joined);
     setCloudBands((prev) => {
       const exists = prev.some((b) => b.id === joined.id);
       return exists ? prev : [joined, ...prev];
     });
     setActiveCloudBandId(joined.id);
     setPendingJoinCode('');
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('join') || url.searchParams.has('code')) {
+          url.searchParams.delete('join');
+          url.searchParams.delete('code');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      } catch {
+        // Ignore URL cleanup issues
+      }
+    }
     setActiveTab('stage');
     showToast(`"${joined.name}" canlı sahnesine bağlandın!`);
   }
@@ -670,6 +729,7 @@ export default function App() {
               members={members}
               presenceNowMs={presenceNowMs}
               effectiveRole={effectiveRole}
+              isAuthenticated={isAuthenticated}
               isCloudMode={isCloudMode}
               userEmail={user?.email ?? null}
               userName={user?.displayName ?? null}

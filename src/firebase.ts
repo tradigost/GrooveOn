@@ -42,14 +42,9 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 function shouldPreferRedirectAuth(): boolean {
-  if (isNativeMobile()) return true;
-  if (typeof window === 'undefined') return false;
-  const standaloneMedia =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(display-mode: standalone)').matches;
-  const iosStandalone =
-    (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  return standaloneMedia || iosStandalone;
+  // Web & PWA on Vercel should prefer popup first because cross-origin redirect
+  // breaks on browsers with third-party storage partitioning when authDomain differs.
+  return isNativeMobile();
 }
 
 export async function signInWithGoogleSmart(): Promise<'popup' | 'redirect'> {
@@ -79,7 +74,7 @@ export async function signInWithGoogleSmart(): Promise<'popup' | 'redirect'> {
 
 export async function completeGoogleRedirectSignIn(): Promise<{
   user: User | null;
-  error: string | null;
+  error: unknown | null;
 }> {
   try {
     const result = await getRedirectResult(auth);
@@ -87,7 +82,7 @@ export async function completeGoogleRedirectSignIn(): Promise<{
   } catch (err) {
     return {
       user: null,
-      error: err instanceof Error ? err.message : 'Google yönlendirme girişi tamamlanamadı.',
+      error: err,
     };
   }
 }

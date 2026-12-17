@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Cloud,
   Copy,
@@ -14,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { INSTRUMENTS, type Band, type BandMember, type BandRole } from '../types';
+import { isEmbeddedInAppBrowser } from '../utils/authErrors';
 import { buildWhatsAppInvite, isValidInviteCode, normalizeInviteCode } from '../utils/musicTheory';
 import { resolvePublicAppOrigin } from '../utils/mobileLinks';
 import { summarizeBandPresence } from '../utils/presence';
@@ -25,6 +27,7 @@ interface BandInviteViewProps {
   members: BandMember[];
   presenceNowMs: number;
   effectiveRole: BandRole;
+  isAuthenticated: boolean;
   isCloudMode: boolean;
   userEmail: string | null;
   userName: string | null;
@@ -48,6 +51,7 @@ export function BandInviteView({
   members,
   presenceNowMs,
   effectiveRole,
+  isAuthenticated,
   isCloudMode,
   userEmail,
   userName,
@@ -77,11 +81,22 @@ export function BandInviteView({
   const [showCreateBand, setShowCreateBand] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
 
+  const embeddedBrowser = useMemo(
+    () => isEmbeddedInAppBrowser(undefined, isNativeMobile()),
+    [],
+  );
+
   useEffect(() => {
     if (pendingJoinCode) {
       setJoinCode(pendingJoinCode);
     }
   }, [pendingJoinCode]);
+
+  useEffect(() => {
+    if (userName && !joinName) {
+      setJoinName(userName);
+    }
+  }, [userName, joinName]);
 
   const origin = useMemo(
     () =>
@@ -141,7 +156,7 @@ export function BandInviteView({
       return;
     }
 
-    if (!isCloudMode) {
+    if (!isAuthenticated) {
       if (normalized === normalizeInviteCode(band.inviteCode)) {
         void triggerHaptic('success');
         const cleanName = joinName.trim() || 'Yeni Üye';
@@ -156,7 +171,7 @@ export function BandInviteView({
       void triggerHaptic('warning');
       setJoinStatus({
         type: 'error',
-        text: 'Başka bir grubun davet koduna katılmak için önce yukarıdan Google ile giriş yapın.',
+        text: 'Başka bir grubun davet koduna katılmak için önce Google ile giriş yapın.',
       });
       return;
     }
@@ -200,7 +215,7 @@ export function BandInviteView({
               Ekip arkadaşlarını WhatsApp’tan tek dokunuşla davet et, sahnede tüm ekranları anlık eşitle.
             </p>
           </div>
-          {isCloudMode && (
+          {isAuthenticated && (
             <button
               type="button"
               onClick={() => {
@@ -215,49 +230,72 @@ export function BandInviteView({
         </div>
 
         {/* Cloud Sync / Google Login Banner */}
-        <div className="bg-[#181818] border border-white/8 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Cloud className={`w-4 h-4 ${isCloudMode ? 'text-[#1ED760]' : 'text-[#FFA42B]'}`} />
-              <span>
+        <div className="bg-[#181818] border border-white/8 rounded-2xl p-5 flex flex-col gap-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Cloud
+                  className={`w-4 h-4 ${
+                    isCloudMode
+                      ? 'text-[#1ED760]'
+                      : isAuthenticated
+                        ? 'text-[#1DB954]'
+                        : 'text-[#FFA42B]'
+                  }`}
+                />
+                <span>
+                  {isCloudMode
+                    ? `Canlı Bulut Senkronizasyonu Aktif (${userEmail || userName})`
+                    : isAuthenticated
+                      ? `Google Oturumu Açık (${userEmail || userName}) — Davet Kodu Bekleniyor`
+                      : 'Hızlı Demo Sahne Modu — Çoklu Cihaz Senkronizasyonu İçin Giriş Yap'}
+                </span>
+              </div>
+              <p className="text-xs text-[#B3B3B3] leading-relaxed max-w-2xl">
                 {isCloudMode
-                  ? `Canlı Bulut Senkronizasyonu Aktif (${userEmail || userName})`
-                  : 'Hızlı Demo Sahne Modu — Çoklu Cihaz Senkronizasyonu İçin Giriş Yap'}
-              </span>
+                  ? 'Yaptığın her şarkı değişikliği, setlist güncellemesi ve canlı sahne işareti Firestore üzerinden tüm grup üyelerinin telefonlarına anlık olarak aktarılır.'
+                  : isAuthenticated
+                    ? 'Google hesabın bağlandı! Aşağıdaki Davet Kodu ile Katıl kartından Gruba Katıl’a dokunabilir veya sağ üstten Yeni Grup Kur ile kendi sahneni açabilirsin.'
+                    : 'Şu an tüm özellikleri yerel olarak test edebilirsin. Grup arkadaşlarının kendi telefonlarından WhatsApp linkiyle bağlanıp canlı şarkıyı görmesi için Google hesabınla canlı odayı başlat.'}
+              </p>
             </div>
-            <p className="text-xs text-[#B3B3B3] leading-relaxed max-w-2xl">
-              {isCloudMode
-                ? 'Yaptığın her şarkı değişikliği, setlist güncellemesi ve canlı sahne işareti Firestore üzerinden tüm grup üyelerinin telefonlarına anlık olarak aktarılır.'
-                : 'Şu an tüm özellikleri yerel olarak test edebilirsin. Grup arkadaşlarının kendi telefonlarından WhatsApp linkiyle bağlanıp canlı şarkıyı görmesi için Google hesabınla canlı odayı başlat.'}
-            </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Çıkış Yap
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={() => {
+                    void triggerHaptic('medium');
+                    void onGoogleSignIn();
+                  }}
+                  data-testid="google-signin-btn"
+                  className="inline-flex items-center gap-2 min-h-[48px] px-5 py-2.5 text-sm font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] disabled:opacity-60 text-black rounded-full transition-all whitespace-nowrap"
+                >
+                  <LogIn className="w-4 h-4" />
+                  {authBusy ? 'Bağlanıyor...' : 'Google ile Canlı Odayı Aç'}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {isCloudMode ? (
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Çıkış Yap
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={() => {
-                  void triggerHaptic('medium');
-                  void onGoogleSignIn();
-                }}
-                data-testid="google-signin-btn"
-                className="inline-flex items-center gap-2 min-h-[48px] px-5 py-2.5 text-sm font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] disabled:opacity-60 text-black rounded-full transition-all whitespace-nowrap"
-              >
-                <LogIn className="w-4 h-4" />
-                {authBusy ? 'Bağlanıyor...' : 'Google ile Canlı Odayı Aç'}
-              </button>
-            )}
-          </div>
+          {!isAuthenticated && embeddedBrowser && (
+            <div className="bg-[#FFA42B]/10 border border-[#FFA42B]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#FFA42B] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Uygulama içi tarayıcı (WhatsApp/Instagram WebView) algılandı. Google ile giriş açılmazsa sağ üstteki <strong>⋮</strong> menüsünden <strong>Chrome veya Safari’de aç</strong> seçeneğini kullanın.
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Band Switcher (when signed into multiple bands) */}
@@ -285,7 +323,7 @@ export function BandInviteView({
         )}
 
         {/* Create New Cloud Band Form */}
-        {isCloudMode && showCreateBand && (
+        {isAuthenticated && showCreateBand && (
           <form
             onSubmit={handleCreateBandSubmit}
             className="bg-[#181818] border border-[#1DB954]/35 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end"
@@ -366,6 +404,15 @@ export function BandInviteView({
                 )}
               </div>
 
+              {!isCloudMode && (
+                <div className="bg-[#FFA42B]/10 border border-[#FFA42B]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#FFA42B] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Demo Kodu Uyarısı:</strong> Şu an yerel demo modundasınız. Arkadaşlarının kendi telefonlarından bağlanabilmesi için önce yukarıdan Google ile giriş yapın (ardından gerçek grup kodun oluşur).
+                  </span>
+                </div>
+              )}
+
               {/* Invite Code Box */}
               <div className="bg-[#121212] border border-white/10 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -438,6 +485,27 @@ export function BandInviteView({
                   Grup liderinin WhatsApp’tan gönderdiği kodu girerek canlı sahne ekranına bağlan.
                 </p>
               </div>
+
+              {!isAuthenticated && (
+                <div className="bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl p-3.5 space-y-2.5">
+                  <p className="text-xs text-white leading-relaxed">
+                    <span className="font-bold text-[#1ED760]">1. Adım:</span> Canlı gruba katılmak için önce Google hesabınla giriş yap, ardından <span className="font-semibold">Gruba Katıl</span>’a dokun.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => {
+                      void triggerHaptic('medium');
+                      void onGoogleSignIn();
+                    }}
+                    data-testid="join-card-google-signin-btn"
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] disabled:opacity-60 text-black rounded-full transition-all"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    {authBusy ? 'Bağlanıyor...' : '1. Adım: Google ile Giriş Yap'}
+                  </button>
+                </div>
+              )}
 
               <form onSubmit={handleJoinSubmit} className="space-y-3">
                 <div>

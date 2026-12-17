@@ -229,13 +229,34 @@ def run_suite() -> None:
             assert "Deniz Sahne" in jpage.locator('[data-testid="band-invite-view"]').inner_text()
             join_ctx.close()
 
+            # =========================================================
+            # 4. EXTERNAL CLOUD INVITE CODE RETENTION (/?join=SHN-9Z8X)
+            # =========================================================
+            ext_ctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=2,
+                has_touch=True,
+                is_mobile=True,
+            )
+            epage = ext_ctx.new_page()
+            attach_error_listeners(epage, console_errors, page_errors)
+            epage.goto(f"{BASE_URL}/?join=SHN-9Z8X", wait_until="domcontentloaded", timeout=20000)
+            epage.wait_for_selector('[data-testid="band-invite-view"]', timeout=15000)
+
+            assert epage.locator("#join-code-input").input_value() == "SHN-9Z8X"
+            stored_code = epage.evaluate("window.sessionStorage.getItem('grooveon_pending_join_code')")
+            assert stored_code == "SHN-9Z8X", f"Expected persisted invite code, got {stored_code}"
+            assert epage.locator('[data-testid="join-card-google-signin-btn"]').is_visible()
+            ext_ctx.close()
+
             assert not page_errors, f"Uncaught page errors: {page_errors}"
             assert not console_errors, f"Console errors: {console_errors}"
 
             print(
                 "ALL E2E MOBILE SCENARIOS PASSED! "
                 "(Portrait 390x844, Transpose, Web Audio Count-In, Bluetooth Pedal Shortcuts, "
-                "Stage Lock, Cues, Repertoire Modal, PDF Stage Sheet, Offline Mode, Landscape 844x390, WhatsApp ?join=SHN-7K4M)"
+                "Stage Lock, Cues, Repertoire Modal, PDF Stage Sheet, Offline Mode, Landscape 844x390, "
+                "WhatsApp ?join=SHN-7K4M & External Invite ?join=SHN-9Z8X)"
             )
             browser.close()
     finally:
