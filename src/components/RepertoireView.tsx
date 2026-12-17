@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
-import { BookOpen, ListPlus, Music2, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react';
+import { BookOpen, ListPlus, Music2, Pencil, Play, Plus, Search, Share2, Trash2 } from 'lucide-react';
 import { SONG_CATEGORIES, type BandRole, type Setlist, type Song } from '../types';
 import { formatDuration } from '../utils/musicTheory';
 import { PUBLIC_DOMAIN_EXAMPLE_SONG } from '../data/songTemplates';
@@ -11,22 +11,29 @@ const SongEditorModal = lazy(() =>
 const SongFormatGuideModal = lazy(() =>
   import('./SongFormatGuideModal').then((m) => ({ default: m.SongFormatGuideModal })),
 );
+const ShareModal = lazy(() =>
+  import('./ShareModal').then((m) => ({ default: m.ShareModal })),
+);
 
 interface RepertoireViewProps {
+  bandName: string;
   songs: Song[];
   activeSetlist: Setlist | undefined;
   effectiveRole: BandRole;
   onSaveSong: (song: Song, isNew: boolean) => void;
+  onImportSongs: (songs: Song[]) => void;
   onDeleteSong: (songId: string) => void;
   onAddSongToActiveSetlist: (song: Song) => void;
   onPlaySongNow: (song: Song) => void;
 }
 
 export function RepertoireView({
+  bandName,
   songs,
   activeSetlist,
   effectiveRole,
   onSaveSong,
+  onImportSongs,
   onDeleteSong,
   onAddSongToActiveSetlist,
   onPlaySongNow,
@@ -37,6 +44,7 @@ export function RepertoireView({
   const [sortBy, setSortBy] = useState<'title' | 'bpm' | 'key'>('title');
   const [editingSong, setEditingSong] = useState<Song | null | undefined>(undefined); // undefined = closed, null = new
   const [guideOpen, setGuideOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState<{ mode: 'song' | 'repertoire'; song?: Song } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addedFeedbackId, setAddedFeedbackId] = useState<string | null>(null);
 
@@ -83,6 +91,18 @@ export function RepertoireView({
             </p>
           </div>
           <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void triggerHaptic('light');
+                setShareTarget({ mode: 'repertoire' });
+              }}
+              data-testid="share-repertoire-btn"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 bg-[#242424] hover:bg-[#282828] text-white border border-white/10 font-semibold text-sm rounded-full transition-colors whitespace-nowrap shrink-0"
+            >
+              <Share2 className="w-4 h-4 text-[#1ED760]" />
+              Paylaş / Aktar
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -262,6 +282,20 @@ export function RepertoireView({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setShareTarget({ mode: 'song', song });
+                    }}
+                    data-testid="share-song-btn"
+                    aria-label={`${song.title} parçasını paylaş`}
+                    title="Şarkıyı paylaş"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] border border-white/10 text-[#B3B3B3] hover:text-[#1ED760] transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+
                   {isLeader && (
                     <button
                       type="button"
@@ -351,6 +385,18 @@ export function RepertoireView({
                   }
                 : undefined
             }
+          />
+        )}
+
+        {shareTarget && (
+          <ShareModal
+            mode={shareTarget.mode}
+            bandName={bandName}
+            song={shareTarget.song}
+            songs={songs}
+            canImport={isLeader}
+            onImportSongs={onImportSongs}
+            onClose={() => setShareTarget(null)}
           />
         )}
       </Suspense>

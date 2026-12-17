@@ -48,13 +48,14 @@ export const PUBLIC_DOMAIN_EXAMPLE_CONTENT = `[Giriş]
 
 [Kıta 2]
 # Ritim sıkılaşır — bas & davul groove devam
-[Dm]Üsküdar'a gider [Gm]iken [A7]bir mendil [Dm]buldum
+[Dm]**Üsküdar'a gider** [Gm]iken [A7]bir mendil [Dm]{sarı:buldum}
 [Dm]Üsküdar'a gider [Gm]iken [A7]bir mendil [Dm]buldum
 [Gm]Mendilimin içine [Dm]de [A7]lokum [Dm]doldurdum
 [Gm]Mendilimin içine [Dm]de [A7]lokum [Dm]doldurdum
 
 [Solo]
 # Elektro gitar veya klavye 8 ölçü Anadolu Rock solosu
+{pause:14 | Anadolu Rock Solosu}
 [Dm]  [Gm]  [A7]  [Dm]
 [F]  [C]  [Bb]  [A7]
 
@@ -62,7 +63,7 @@ export const PUBLIC_DOMAIN_EXAMPLE_CONTENT = `[Giriş]
 # Seyirci eşliği — son satırda ritardando ve keskin Dm bitişi!
 [F]Kâtibimi arar [C]iken [Gm]yanımda [A7]buldum
 [Dm]Kâtip benim, [Gm]ben kâtibin, [A7]el ne [Dm]karışır
-[Gm]Kâtibime kolalı da [Dm]gömlek [A7]ne güzel [Dm]yaraşır`;
+[Gm]Kâtibime kolalı da [Dm]gömlek [A7]{kırmızı:**ne güzel**} [Dm]yaraşır`;
 
 export const PUBLIC_DOMAIN_EXAMPLE_SONG: Song = {
   id: PUBLIC_DOMAIN_EXAMPLE_ID,
@@ -105,5 +106,15 @@ export const CHORDPRO_FORMAT_RULES: FormatRuleItem[] = [
     syntax: '# Davul 4 ölçü sayar',
     title: 'Sahne / Geçiş Notu',
     description: '# ile başlayan satırlar mavi kutu içinde ekip uyarısı olarak görünür (Vokal modunda gizlenir).',
+  },
+  {
+    syntax: '**kalın** · {sarı:vurgu}',
+    title: 'Metin Kalınlaştırma & Renk',
+    description: 'Söz veya uyarıları **kalın** yapabilir; {sarı:...}, {kırmızı:...}, {yeşil:...}, {mavi:...} ile renklendirebilirsin.',
+  },
+  {
+    syntax: '{pause:16 | Gitar Solosu}',
+    title: 'Solo / Duruş Geri Sayımı',
+    description: 'Akış bu satıra gelince belirttiğin saniye kadar durur, yeşil köşe çizgisiyle ve son 3-2-1 flaşla devam eder.',
   },
 ];

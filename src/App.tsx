@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { ListMusic, MessageCircle, Music, Radio, Users, WifiOff } from 'lucide-react';
+import { ListMusic, MessageCircle, Music, Radio, Share2, Users, WifiOff } from 'lucide-react';
 import {
   auth,
   completeGoogleRedirectSignIn,
@@ -29,6 +29,7 @@ import type { Band, BandMember, BandRole, LiveStageState, NavTab, Setlist, Song 
 import { formatFirebaseAuthError, formatFirestoreJoinError } from './utils/authErrors';
 import { extractInviteCodeFromUrl } from './utils/mobileLinks';
 import { generateInviteCode, isValidInviteCode, normalizeInviteCode } from './utils/musicTheory';
+import { extractSharedImportFromUrl, type ImportedSongBundle } from './utils/songShare';
 import { LiveStageView } from './components/LiveStageView';
 
 const RepertoireView = lazy(() =>
@@ -95,6 +96,13 @@ function loadDemoState(): DemoSnapshot {
 export default function App() {
   const initialDemo = useMemo(() => loadDemoState(), []);
   const initialJoinCode = useMemo(() => readInitialInviteCode(), []);
+  const initialSharedImport = useMemo(
+    () =>
+      extractSharedImportFromUrl(
+        typeof window !== 'undefined' ? window.location.href : '',
+      ),
+    [],
+  );
 
   // Auth & Cloud State
   const [authReady, setAuthReady] = useState(false);
@@ -119,6 +127,9 @@ export default function App() {
   // Navigation, Connectivity, Stage Lock & Deep Links
   const [activeTab, setActiveTab] = useState<NavTab>(() => (initialJoinCode ? 'band' : 'stage'));
   const [pendingJoinCode, setPendingJoinCode] = useState<string>(() => initialJoinCode);
+  const [pendingSharedImport, setPendingSharedImport] = useState<ImportedSongBundle | null>(
+    () => initialSharedImport,
+  );
   const [toastMessage, setToastMessage] = useState<string>('');
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
   const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -435,6 +446,45 @@ export default function App() {
     showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
   }
 
+  function clearImportUrlParams() {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('importSong') || url.searchParams.has('importRepertoire')) {
+        url.searchParams.delete('importSong');
+        url.searchParams.delete('importRepertoire');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore history issues
+    }
+  }
+
+  function handleImportSharedSongs(importedSongs: Song[]) {
+    if (importedSongs.length === 0) return;
+    if (isCloudMode && effectiveRole !== 'leader') {
+      showToast('Aktif bulut grubuna şarkı ekleme yetkisi kurucudadır.');
+      return;
+    }
+
+    if (isCloudMode && cloudBand) {
+      for (const item of importedSongs) {
+        void saveCloudSong(cloudBand.id, item, true);
+      }
+    } else {
+      setDemoSongs((prev) => [...importedSongs, ...prev]);
+    }
+    setPendingSharedImport(null);
+    clearImportUrlParams();
+    setActiveTab('repertoire');
+    showToast(`${importedSongs.length} şarkı repertuara eklendi!`);
+  }
+
+  function handleDismissSharedImport() {
+    setPendingSharedImport(null);
+    clearImportUrlParams();
+  }
+
   function handleDeleteSong(songId: string) {
     if (isCloudMode && cloudBand) {
       void deleteCloudSong(cloudBand.id, songId);
@@ -652,6 +702,50 @@ export default function App() {
         </div>
       )}
 
+      {pendingSharedImport && (
+        <div
+          role="region"
+          aria-label="Paylaşılan şarkı içe aktarma"
+          data-testid="shared-import-banner"
+          className="px-4 lg:px-8 py-3 bg-[#181818] border-b border-[#1DB954]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <Share2 className="w-4 h-4 text-[#1ED760] shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-xs text-white min-w-0">
+              <strong className="text-[#1ED760] mr-1.5">
+                {pendingSharedImport.songs.length === 1
+                  ? 'Paylaşılan Şarkı:'
+                  : `Paylaşılan Repertuar (${pendingSharedImport.songs.length} şarkı):`}
+              </strong>
+              <span className="text-[#B3B3B3]">
+                {pendingSharedImport.songs
+                  .map((s) => s.title)
+                  .slice(0, 3)
+                  .join(', ')}
+                {pendingSharedImport.songs.length > 3 ? '...' : ''}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDismissSharedImport}
+              className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium bg-[#242424] hover:bg-[#282828] text-[#B3B3B3] hover:text-white rounded-full"
+            >
+              Vazgeç
+            </button>
+            <button
+              type="button"
+              onClick={() => handleImportSharedSongs(pendingSharedImport.songs)}
+              data-testid="confirm-shared-import-btn"
+              className="min-h-[36px] px-4 py-1.5 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] text-black rounded-full"
+            >
+              Repertuara Ekle
+            </button>
+          </div>
+        </div>
+      )}
+
       {toastMessage && (
         <div
           role="status"
@@ -678,6 +772,8 @@ export default function App() {
             onToggleStageLock={setStageLocked}
             onToggleDemoRole={setDemoRolePreview}
             onUpdateLiveState={handleUpdateLiveState}
+            onSaveSong={handleSaveSong}
+            onImportSongs={handleImportSharedSongs}
             onOpenSetlists={() => handleSwitchTab('setlists')}
           />
         )}
@@ -691,10 +787,12 @@ export default function App() {
         >
           {activeTab === 'repertoire' && (
             <RepertoireView
+              bandName={band.name}
               songs={songs}
               activeSetlist={activeSetlist}
               effectiveRole={effectiveRole}
               onSaveSong={handleSaveSong}
+              onImportSongs={handleImportSharedSongs}
               onDeleteSong={handleDeleteSong}
               onAddSongToActiveSetlist={handleAddSongToActiveSetlist}
               onPlaySongNow={handlePlaySongNow}

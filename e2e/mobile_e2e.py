@@ -92,6 +92,14 @@ def run_suite() -> None:
             page.locator('[data-testid="mobile-stage-settings-btn"]').click()
             page.locator('button[aria-label="Yarım ton yükselt"]').click()
             assert "D#m" in page.locator('[data-testid="current-song-key"]').inner_text()
+            assert page.locator('[data-testid="save-transposed-key-btn"]').is_visible()
+            saved_transposes = page.evaluate("window.localStorage.getItem('grooveon_song_transposes_v1')")
+            assert saved_transposes and "1" in saved_transposes
+
+            # Check moving BPM flow highlight toggle & active line indicator
+            flow_btn = page.locator('[data-testid="flow-highlight-toggle"]')
+            assert flow_btn.get_attribute("aria-pressed") == "true"
+            assert page.locator('[data-testid="active-flow-line"]').is_visible()
 
             # Test Metronome Sound Toggle & 4-Beat Count-In Overlay
             sound_btn = page.locator('[data-testid="metronome-sound-toggle"]')
@@ -107,7 +115,7 @@ def run_suite() -> None:
             # Collapse mobile settings drawer
             page.locator('[data-testid="mobile-stage-settings-btn"]').click()
 
-            # Test Play/Pause auto-scroll & speed adjustment
+            # Test Play/Pause auto-scroll & sub-0.4x speed adjustment (down to 0.1x)
             toggle_btn = page.locator('[data-testid="toggle-scroll-btn"]')
             toggle_btn.click()
             assert "Duraklat" in toggle_btn.inner_text()
@@ -116,6 +124,28 @@ def run_suite() -> None:
 
             page.locator('button[aria-label="Akış hızını artır"]').click()
             assert page.locator('[data-testid="scroll-speed-value"]').inner_text() == "1.2x"
+
+            speed_down_btn = page.locator('button[aria-label="Akış hızını azalt"]')
+            for _ in range(5):
+                speed_down_btn.click()
+            assert page.locator('[data-testid="scroll-speed-value"]').inner_text() == "0.35x"
+            for _ in range(5):
+                speed_down_btn.click()
+            assert page.locator('[data-testid="scroll-speed-value"]').inner_text() == "0.1x"
+
+            # Test Adjustable Solo Pause Countdown, Clockwise Snake Border & 3-2-1 Flash
+            pause_marker = page.locator('[data-testid="stage-pause-marker"]').first
+            pause_marker.scroll_into_view_if_needed()
+            reduce_pause_btn = pause_marker.locator('button[aria-label="Duruş süresini 2 saniye azalt"]')
+            for _ in range(5):  # 12s -> 2s so 3-2-1 flash appears right away
+                reduce_pause_btn.click()
+            pause_marker.locator('[data-testid="trigger-pause-btn"]').click()
+            page.wait_for_selector('[data-testid="pause-snake-border"]', timeout=3000)
+            page.wait_for_selector('[data-testid="pause-countdown-hud"]', timeout=3000)
+            page.wait_for_selector('[data-testid="pause-flash-countdown"]', timeout=3000)
+            page.locator('[data-testid="pause-extend-btn"]').click()
+            page.locator('[data-testid="pause-skip-btn"]').click()
+            assert page.locator('[data-testid="pause-snake-border"]').count() == 0
 
             # Test Bluetooth Pedal / Keyboard Shortcuts (ArrowRight -> next song, ArrowLeft -> prev song)
             page.keyboard.press("ArrowRight")
@@ -146,15 +176,27 @@ def run_suite() -> None:
             page.locator('button[aria-label="Sahne işaretini kapat"]').click()
             assert page.locator('[data-testid="active-stage-cue"]').count() == 0
 
-            # Test Lazy Repertoire Tab + Add Song Modal
+            # Test Lazy Repertoire Tab + Share Modal + Formatted Song Add Modal
             bottom_nav.get_by_text("Repertuar").click()
             page.wait_for_selector('[data-testid="repertoire-view"]', timeout=10000)
             assert page.evaluate("document.documentElement.scrollWidth") <= 390, "Portrait repertoire overflow"
+
+            page.locator('[data-testid="share-repertoire-btn"]').click()
+            page.wait_for_selector('[data-testid="share-modal"]', timeout=10000)
+            assert page.locator('[data-testid="share-download-json-btn"]').is_visible()
+            page.locator('[data-testid="share-copy-text-btn"]').click()
+            page.locator('[data-testid="close-share-modal-btn"]').click()
+            assert page.locator('[data-testid="share-modal"]').count() == 0
 
             initial_rows = page.locator('[data-testid="repertoire-song-row"]').count()
             page.locator('[data-testid="add-song-btn"]').click()
             page.wait_for_selector('[data-testid="fill-example-song-btn"]', timeout=10000)
             page.locator('[data-testid="fill-example-song-btn"]').click()
+            page.locator('[data-testid="editor-bold-btn"]').click()
+            page.locator('[data-testid="editor-color-yellow"]').click()
+            page.locator('[data-testid="editor-transpose-up"]').click()
+            page.locator('[data-testid="editor-pause-toggle"]').click()
+            page.locator('[data-testid="editor-insert-pause-btn"]').click()
             page.locator('#song-title-input').fill("Gece E2E Test Parçası")
             page.get_by_role("button", name="Repertuara Ekle").click()
             page.wait_for_timeout(200)
@@ -249,14 +291,57 @@ def run_suite() -> None:
             assert epage.locator('[data-testid="join-card-google-signin-btn"]').is_visible()
             ext_ctx.close()
 
+            # =========================================================
+            # 5. SHARED SONG LINK IMPORT FLOW (/?importSong=...)
+            # =========================================================
+            import base64
+            import json
+
+            shared_payload = json.dumps(
+                {
+                    "v": 1,
+                    "kind": "song",
+                    "song": {
+                        "t": "Paylaşılan E2E Şarkısı",
+                        "a": "GrooveOn Test",
+                        "k": "Am",
+                        "b": 115,
+                        "d": 195,
+                        "p": 0,
+                        "c": "Türkçe Rock",
+                        "n": "Solo sonrası büyük giriş",
+                        "x": "[Nakarat]\n[Am]**Merhaba** {sarı:sahne!}\n{pause:8 | Solo}",
+                    },
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            encoded_song = base64.urlsafe_b64encode(shared_payload).decode("ascii").rstrip("=")
+
+            share_ctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=2,
+                has_touch=True,
+                is_mobile=True,
+            )
+            spage = share_ctx.new_page()
+            attach_error_listeners(spage, console_errors, page_errors)
+            spage.goto(f"{BASE_URL}/?importSong={encoded_song}", wait_until="domcontentloaded", timeout=20000)
+            spage.wait_for_selector('[data-testid="shared-import-banner"]', timeout=15000)
+            assert "Paylaşılan E2E Şarkısı" in spage.locator('[data-testid="shared-import-banner"]').inner_text()
+            spage.locator('[data-testid="confirm-shared-import-btn"]').click()
+            spage.wait_for_selector('[data-testid="repertoire-view"]', timeout=10000)
+            assert "Paylaşılan E2E Şarkısı" in spage.locator('[data-testid="repertoire-view"]').inner_text()
+            share_ctx.close()
+
             assert not page_errors, f"Uncaught page errors: {page_errors}"
             assert not console_errors, f"Console errors: {console_errors}"
 
             print(
                 "ALL E2E MOBILE SCENARIOS PASSED! "
-                "(Portrait 390x844, Transpose, Web Audio Count-In, Bluetooth Pedal Shortcuts, "
-                "Stage Lock, Cues, Repertoire Modal, PDF Stage Sheet, Offline Mode, Landscape 844x390, "
-                "WhatsApp ?join=SHN-7K4M & External Invite ?join=SHN-9Z8X)"
+                "(Portrait 390x844, Transpose & Persistence, Web Audio Count-In, 0.1x Slow Speed, "
+                "BPM Flow Highlight, Solo Snake Countdown & 3-2-1 Flash, Bluetooth Pedal Shortcuts, "
+                "Stage Lock, Cues, Editor Bold/Color/Transpose/Pause, Song/Repertoire Share & ?importSong, "
+                "PDF Stage Sheet, Offline Mode, Landscape 844x390, WhatsApp ?join=SHN-7K4M & ?join=SHN-9Z8X)"
             )
             browser.close()
     finally:

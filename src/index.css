@@ -158,6 +158,53 @@
   }
 }
 
+/* BPM-coordinated moving highlight pulse & 3-2-1 green countdown flash */
+@keyframes bpm-beat-pulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scaleY(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: scaleY(1.06);
+  }
+}
+
+@keyframes stage-green-flash {
+  0% {
+    opacity: 0.44;
+  }
+  35% {
+    opacity: 0.22;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes flash-digit-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  85% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+}
+
+.flow-highlight-active {
+  transition: background-color 180ms ease-out, border-color 180ms ease-out, opacity 180ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

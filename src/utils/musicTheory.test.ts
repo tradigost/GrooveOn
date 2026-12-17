@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import {
   transposeChord,
   transposeKey,
+  transposeChordProContent,
   parseChordPro,
+  parsePauseDirective,
   formatDuration,
   formatSetlistTotalDuration,
   calculateSetlistStats,
   computeScrollVelocityPxPerSec,
+  stepScrollSpeed,
+  formatScrollSpeed,
   normalizeInviteCode,
   isValidInviteCode,
   buildWhatsAppInvite,
@@ -119,11 +123,24 @@ test('buildWhatsAppInvite constructs valid wa.me URL and normalized invite code'
   assert.ok(decodeURIComponent(invite.whatsappUrl).includes('SHN-9X2P'));
 });
 
-test('calculateTapBpm and computeScrollVelocityPxPerSec compute stable tempo math', () => {
+test('calculateTapBpm and sub-0.4x scroll speed math work smoothly down to 0.1x', () => {
   // 500ms apart = 120 BPM
   assert.equal(calculateTapBpm([1000, 1500, 2000, 2500]), 120);
   assert.equal(calculateTapBpm([1000]), null);
   assert.ok(computeScrollVelocityPxPerSec(120, 1.5) > computeScrollVelocityPxPerSec(120, 1.0));
+  assert.ok(computeScrollVelocityPxPerSec(120, 0.1) < computeScrollVelocityPxPerSec(120, 0.4));
+
+  assert.equal(stepScrollSpeed(1.0, 1), 1.2);
+  assert.equal(stepScrollSpeed(0.4, -1), 0.35);
+  assert.equal(stepScrollSpeed(0.35, -1), 0.3);
+  assert.equal(stepScrollSpeed(0.2, -1), 0.15);
+  assert.equal(stepScrollSpeed(0.15, -1), 0.1);
+  assert.equal(stepScrollSpeed(0.1, -1), 0.1);
+
+  assert.equal(formatScrollSpeed(1.0), '1.0x');
+  assert.equal(formatScrollSpeed(0.35), '0.35x');
+  assert.equal(formatScrollSpeed(0.15), '0.15x');
+  assert.equal(formatScrollSpeed(0.1), '0.1x');
 });
 
 test('musicTheory handles octave roundtrip, empty/comment ChordPro, and duration clamping', () => {
@@ -139,4 +156,48 @@ test('musicTheory handles octave roundtrip, empty/comment ChordPro, and duration
   assert.equal(parseDurationInput(''), 210);
   assert.equal(parseDurationInput('2'), 10);
   assert.equal(parseDurationInput('99999'), 3600);
+});
+
+test('parseChordPro parses styled bold/color text, pause directives, and transposes full song content', () => {
+  const sample = `[Nakarat]
+# Dikkat: güçlü gir
+{sarı:Sadece} [Am]**[G]Vurgu** {kırmızı:**Dur!**}
+{pause:16 | Gitar Solosu}`;
+
+  const parsed = parseChordPro(sample, 2);
+  assert.equal(parsed[0].type, 'section');
+  assert.equal(parsed[1].type, 'comment');
+
+  const lyricLine = parsed[2];
+  assert.equal(lyricLine.type, 'lyric');
+  assert.equal(lyricLine.tokens[0].segments?.[0].color, 'yellow');
+  assert.equal(lyricLine.tokens[0].segments?.[0].text, 'Sadece');
+  assert.equal(lyricLine.tokens[1].chord, 'Bm');
+  assert.equal(lyricLine.tokens[2].chord, 'A');
+  assert.equal(lyricLine.tokens[2].segments?.[0].bold, true);
+  assert.equal(lyricLine.tokens[2].segments?.[0].text, 'Vurgu');
+  const redSeg = lyricLine.tokens[2].segments?.find((s) => s.color === 'red');
+  assert.equal(redSeg?.bold, true);
+  assert.equal(redSeg?.text, 'Dur!');
+
+  const pauseLine = parsed[3];
+  assert.equal(pauseLine.type, 'pause');
+  assert.equal(pauseLine.pauseDurationSec, 16);
+  assert.equal(pauseLine.pauseLabel, 'Gitar Solosu');
+
+  assert.deepEqual(parsePauseDirective('[SOLO:24s | Saz Solosu]'), {
+    durationSec: 24,
+    label: 'Saz Solosu',
+  });
+
+  // Standalone color line is not misclassified as a section header
+  const colorOnly = parseChordPro('{yellow:Büyük Final}', 0);
+  assert.equal(colorOnly[0].type, 'lyric');
+  assert.equal(colorOnly[0].tokens[0].segments?.[0].color, 'yellow');
+
+  // Permanent content transpose preserves section headers, comments, pauses, and styling
+  const transposed = transposeChordProContent(sample, 2);
+  assert.ok(transposed.includes('[Nakarat]'));
+  assert.ok(transposed.includes('{pause:16 | Gitar Solosu}'));
+  assert.ok(transposed.includes('{sarı:Sadece} [Bm]**[A]Vurgu** {kırmızı:**Dur!**}'));
 });

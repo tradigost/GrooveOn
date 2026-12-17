@@ -1,19 +1,49 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Sparkles, X } from 'lucide-react';
-import { MUSICAL_KEYS, SONG_CATEGORIES, type Song } from '../types';
-import { calculateTapBpm, formatDuration, parseChordPro, parseDurationInput } from '../utils/musicTheory';
+import React, { useMemo, useRef, useState } from 'react';
+import { Bold, BookOpen, Minus, Palette, Plus, Sparkles, Timer, X } from 'lucide-react';
+import { MUSICAL_KEYS, SONG_CATEGORIES, type Song, type StageTextColor } from '../types';
+import {
+  calculateTapBpm,
+  formatDuration,
+  parseChordPro,
+  parseDurationInput,
+  STAGE_TEXT_COLORS,
+  transposeChordProContent,
+  transposeKey,
+} from '../utils/musicTheory';
 import {
   BLANK_SONG_TEMPLATE,
   CHORDPRO_FORMAT_RULES,
   PUBLIC_DOMAIN_EXAMPLE_SONG,
 } from '../data/songTemplates';
 import { triggerHaptic } from '../services/nativeBridge';
+import { FormattedLyricText } from './FormattedLyricText';
 
 interface SongEditorModalProps {
   song: Song | null; // null = create new
   onSave: (song: Song, isNew: boolean) => void;
   onClose: () => void;
 }
+
+const COLOR_TAG_TOKENS: Record<StageTextColor, string> = {
+  green: 'yeşil',
+  yellow: 'sarı',
+  amber: 'turuncu',
+  red: 'kırmızı',
+  blue: 'mavi',
+  purple: 'mor',
+  pink: 'pembe',
+  cyan: 'turkuaz',
+};
+
+const QUICK_EDITOR_COLORS: StageTextColor[] = [
+  'yellow',
+  'red',
+  'green',
+  'blue',
+  'amber',
+  'purple',
+  'cyan',
+];
 
 export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps) {
   const isNew = !song;
@@ -29,6 +59,12 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
   const [showSyntaxHelp, setShowSyntaxHelp] = useState(false);
   const [error, setError] = useState('');
   const [tapTimestamps, setTapTimestamps] = useState<number[]>([]);
+
+  const [pauseDrawerOpen, setPauseDrawerOpen] = useState(false);
+  const [pauseSecondsInput, setPauseSecondsInput] = useState('16');
+  const [pauseLabelInput, setPauseLabelInput] = useState('Gitar Solosu');
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const previewLines = useMemo(() => parseChordPro(content, 0), [content]);
 
@@ -53,6 +89,62 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     setTapTimestamps(recent);
     const computed = calculateTapBpm(recent);
     if (computed) setBpm(String(computed));
+  }
+
+  function handleTransposeSong(semitones: number) {
+    void triggerHaptic('light');
+    setKey((prev) => transposeKey(prev, semitones));
+    setContent((prev) => transposeChordProContent(prev, semitones));
+  }
+
+  function wrapOrInsertContent(before: string, after: string, placeholder: string) {
+    void triggerHaptic('light');
+    const el = textareaRef.current;
+    if (!el) {
+      setContent((prev) => `${prev}${prev.endsWith('\n') || !prev ? '' : ' '}${before}${placeholder}${after}`.slice(0, 25000));
+      return;
+    }
+
+    const start = el.selectionStart ?? content.length;
+    const end = el.selectionEnd ?? content.length;
+    const selected = content.slice(start, end);
+    const inner = selected || placeholder;
+    const inserted = `${before}${inner}${after}`;
+    const nextContent = `${content.slice(0, start)}${inserted}${content.slice(end)}`.slice(0, 25000);
+    setContent(nextContent);
+
+    window.requestAnimationFrame(() => {
+      if (!textareaRef.current) return;
+      textareaRef.current.focus();
+      const selStart = start + before.length;
+      const selEnd = selStart + inner.length;
+      textareaRef.current.setSelectionRange(selStart, selEnd);
+    });
+  }
+
+  function handleInsertPauseDirective() {
+    void triggerHaptic('medium');
+    const parsedSec = parseInt(pauseSecondsInput, 10);
+    const safeSec = Number.isFinite(parsedSec) ? Math.min(300, Math.max(1, parsedSec)) : 16;
+    const cleanLabel = pauseLabelInput.trim().slice(0, 60) || 'Solo / Duruş';
+    const directive = `{pause:${safeSec} | ${cleanLabel}}`;
+
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? content.length;
+    const end = el?.selectionEnd ?? content.length;
+    const prefix = start > 0 && content[start - 1] !== '\n' ? '\n' : '';
+    const suffix = end < content.length && content[end] !== '\n' ? '\n' : '';
+    const snippet = `${prefix}${directive}${suffix || '\n'}`;
+    const nextContent = `${content.slice(0, start)}${snippet}${content.slice(end)}`.slice(0, 25000);
+    setContent(nextContent);
+    setPauseDrawerOpen(false);
+
+    window.requestAnimationFrame(() => {
+      if (!textareaRef.current) return;
+      textareaRef.current.focus();
+      const caret = start + snippet.length;
+      textareaRef.current.setSelectionRange(caret, caret);
+    });
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -166,20 +258,45 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div>
               <label htmlFor="song-key-select" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Orijinal Ton
+                Orijinal Ton (Kalıcı Transpoze)
               </label>
-              <select
-                id="song-key-select"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#1DB954]"
-              >
-                {MUSICAL_KEYS.map((k) => (
-                  <option key={k} value={k}>
-                    {k}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleTransposeSong(-1)}
+                  data-testid="editor-transpose-down"
+                  aria-label="Düzenlenen şarkıyı yarım ton düşür"
+                  title="Tüm akorları ve tonu -1 yarım ses transpoze et"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <select
+                  id="song-key-select"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  className="flex-1 min-w-0 min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#1DB954]"
+                >
+                  {!MUSICAL_KEYS.includes(key as (typeof MUSICAL_KEYS)[number]) && (
+                    <option value={key}>{key}</option>
+                  )}
+                  {MUSICAL_KEYS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleTransposeSong(1)}
+                  data-testid="editor-transpose-up"
+                  aria-label="Düzenlenen şarkıyı yarım ton yükselt"
+                  title="Tüm akorları ve tonu +1 yarım ses transpoze et"
+                  className="min-h-[44px] min-w-[40px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div>
@@ -319,6 +436,116 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             )}
           </div>
 
+          {/* Formatting & Solo Hold Toolbar */}
+          <div className="bg-[#121212] border border-white/8 rounded-xl p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => wrapOrInsertContent('**', '**', 'Vurgulu söz')}
+                  data-testid="editor-bold-btn"
+                  title="Seçili metni kalınlaştır (**...**)"
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-bold bg-[#242424] hover:bg-[#282828] border border-white/10 text-white rounded-full"
+                >
+                  <Bold className="w-3.5 h-3.5 text-[#1ED760]" />
+                  Kalın
+                </button>
+
+                <div className="flex items-center gap-1.5 bg-[#181818] border border-white/8 rounded-full px-2.5 py-1">
+                  <Palette className="w-3.5 h-3.5 text-[#B3B3B3] mr-0.5" aria-hidden="true" />
+                  {QUICK_EDITOR_COLORS.map((colorKey) => {
+                    const meta = STAGE_TEXT_COLORS[colorKey];
+                    const token = COLOR_TAG_TOKENS[colorKey];
+                    return (
+                      <button
+                        key={colorKey}
+                        type="button"
+                        onClick={() => wrapOrInsertContent(`{${token}:`, '}', 'Vurgu')}
+                        data-testid={`editor-color-${colorKey}`}
+                        aria-label={`Seçili metni ${meta.label} renge boya`}
+                        title={`${meta.label} ({${token}:...})`}
+                        className="w-6 h-6 rounded-full border border-white/25 hover:scale-110 active:scale-95 transition-transform"
+                        style={{ backgroundColor: meta.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPauseDrawerOpen((v) => !v)}
+                data-testid="editor-pause-toggle"
+                aria-expanded={pauseDrawerOpen}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-full border transition-colors ${
+                  pauseDrawerOpen
+                    ? 'bg-[#1DB954] text-black border-[#1DB954]'
+                    : 'bg-[#242424] hover:bg-[#282828] text-white border-white/10'
+                }`}
+              >
+                <Timer className="w-3.5 h-3.5" />
+                Solo / Duruş Ekle
+              </button>
+            </div>
+
+            {pauseDrawerOpen && (
+              <div className="pt-2.5 border-t border-white/8 flex flex-wrap items-end gap-2.5">
+                <div className="w-24">
+                  <label htmlFor="editor-pause-sec" className="block text-[11px] text-[#B3B3B3] mb-1">
+                    Süre (sn)
+                  </label>
+                  <input
+                    id="editor-pause-sec"
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={pauseSecondsInput}
+                    onChange={(e) => setPauseSecondsInput(e.target.value)}
+                    className="w-full min-h-[38px] bg-[#181818] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                  />
+                </div>
+                <div className="flex items-center gap-1 pb-0.5">
+                  {[4, 8, 12, 16, 24].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setPauseSecondsInput(String(sec))}
+                      className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-mono ${
+                        pauseSecondsInput === String(sec)
+                          ? 'bg-[#1DB954] text-black font-bold'
+                          : 'bg-[#242424] text-[#B3B3B3] hover:text-white'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+                <div className="flex-1 min-w-[150px]">
+                  <label htmlFor="editor-pause-label" className="block text-[11px] text-[#B3B3B3] mb-1">
+                    Bölüm Adı
+                  </label>
+                  <input
+                    id="editor-pause-label"
+                    type="text"
+                    maxLength={60}
+                    value={pauseLabelInput}
+                    onChange={(e) => setPauseLabelInput(e.target.value)}
+                    placeholder="Örn: Gitar Solosu"
+                    className="w-full min-h-[38px] bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleInsertPauseDirective}
+                  data-testid="editor-insert-pause-btn"
+                  className="min-h-[38px] px-4 py-1.5 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-xs rounded-full"
+                >
+                  Satıra Ekle
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* ChordPro Editor + Live Preview */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="flex flex-col">
@@ -327,10 +554,11 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   Sözler & Akorlar (ChordPro formatı)
                 </label>
                 <span className="text-[11px] font-mono text-[#6A6A6A]">
-                  [Am]Akor · [Nakarat] · # Not
+                  [Am] · **kalın** · {'{sarı:renk}'} · {'{pause:16 | Solo}'}
                 </span>
               </div>
               <textarea
+                ref={textareaRef}
                 id="song-content-textarea"
                 rows={13}
                 maxLength={25000}
@@ -357,6 +585,20 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                       <p key={i} className="text-xs text-[#539DF5] bg-[#539DF5]/10 border border-[#539DF5]/25 rounded-md px-2.5 py-1 inline-block">
                         {line.text}
                       </p>
+                    );
+                  }
+                  if (line.type === 'pause') {
+                    return (
+                      <div
+                        key={i}
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl px-3 py-1.5"
+                      >
+                        <Timer className="w-3.5 h-3.5 shrink-0" />
+                        <span>{line.pauseLabel}</span>
+                        <span className="font-mono bg-black/40 px-2 py-0.5 rounded-full">
+                          {line.pauseDurationSec} sn
+                        </span>
+                      </div>
                     );
                   }
                   const isChordOnly =
@@ -389,7 +631,13 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                           <span className="text-[11px] font-mono font-bold text-[#1ED760] min-h-[1em] pr-1.5">
                             {tok.chord ?? '\u00A0'}
                           </span>
-                          <span className="text-sm text-white whitespace-pre-wrap">{tok.lyric || '  '}</span>
+                          <span className="text-sm text-white whitespace-pre-wrap">
+                            {tok.lyric || tok.segments?.length ? (
+                              <FormattedLyricText segments={tok.segments} fallbackText={tok.lyric} />
+                            ) : (
+                              '  '
+                            )}
+                          </span>
                         </span>
                       ))}
                     </div>

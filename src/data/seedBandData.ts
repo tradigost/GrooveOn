@@ -42,11 +42,13 @@ export const SEED_SONGS: Song[] = [
 
 [Köprü / Es]
 # 1 ÖLÇÜ TAM ES -> Lider işaretiyle solo patlar!
+{kırmızı:**1 ÖLÇÜ TAM ES — Davul & Bas kilitlenir**}
 [Bb]  [C]  [Dm]  [C]
 [Bb]  [G]  [A7]
 
 [Solo]
 # Elektro gitar 8 ölçü overdrive solo — ritim gitar power chord
+{pause:12 | Elektro Gitar Solosu}
 [Dm]  [F]  [C]  [A7]
 [Dm]  [Bb]  [C]  [A7]
 

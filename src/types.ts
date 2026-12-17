@@ -13,7 +13,7 @@ export interface LiveStageState {
   nextSongId: string;
   currentIndex: number;
   isScrolling: boolean;
-  scrollSpeed: number; // 0.3 to 3.0
+  scrollSpeed: number; // 0.1 to 3.0 (synced >= 0.2)
   activeCue: string;
   cueType: CueType;
   cueTimestamp: number;
@@ -72,15 +72,34 @@ export interface Setlist {
   createdBy: string;
 }
 
+export type StageTextColor =
+  | 'green'
+  | 'yellow'
+  | 'amber'
+  | 'red'
+  | 'blue'
+  | 'purple'
+  | 'pink'
+  | 'cyan';
+
+export interface StyledTextSegment {
+  text: string;
+  bold?: boolean;
+  color?: StageTextColor;
+}
+
 export interface ParsedChordToken {
   chord: string | null;
   lyric: string;
+  segments?: StyledTextSegment[];
 }
 
 export interface ParsedLine {
-  type: 'section' | 'lyric' | 'empty' | 'comment';
+  type: 'section' | 'lyric' | 'empty' | 'comment' | 'pause';
   text: string;
   tokens: ParsedChordToken[];
+  pauseDurationSec?: number;
+  pauseLabel?: string;
 }
 
 export const INSTRUMENTS = [
