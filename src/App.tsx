@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { ListMusic, MessageCircle, Music, Radio, Users, WifiOff } from 'lucide-react';
+import { ListMusic, MessageCircle, Music, Radio, Share2, Users, WifiOff } from 'lucide-react';
 import {
   auth,
   completeGoogleRedirectSignIn,
@@ -26,14 +26,45 @@ import { initNativeShell, triggerHaptic } from './services/nativeBridge';
 import { SEED_BAND, SEED_MEMBERS, SEED_SETLISTS, SEED_SONGS } from './data/seedBandData';
 import { PUBLIC_DOMAIN_EXAMPLE_SONG } from './data/songTemplates';
 import type { Band, BandMember, BandRole, LiveStageState, NavTab, Setlist, Song } from './types';
+import { formatFirebaseAuthError, formatFirestoreJoinError } from './utils/authErrors';
 import { extractInviteCodeFromUrl } from './utils/mobileLinks';
-import { generateInviteCode } from './utils/musicTheory';
+import { generateInviteCode, isValidInviteCode, normalizeInviteCode } from './utils/musicTheory';
+import { extractSharedImportFromUrl, type ImportedSongBundle } from './utils/songShare';
 import { LiveStageView } from './components/LiveStageView';
-import { RepertoireView } from './components/RepertoireView';
-import { SetlistBuilderView } from './components/SetlistBuilderView';
-import { BandInviteView } from './components/BandInviteView';
+
+const RepertoireView = lazy(() =>
+  import('./components/RepertoireView').then((m) => ({ default: m.RepertoireView })),
+);
+const SetlistBuilderView = lazy(() =>
+  import('./components/SetlistBuilderView').then((m) => ({ default: m.SetlistBuilderView })),
+);
+const BandInviteView = lazy(() =>
+  import('./components/BandInviteView').then((m) => ({ default: m.BandInviteView })),
+);
 
 const DEMO_STORAGE_KEY = 'sahneakisi_demo_state_v3';
+const PENDING_JOIN_STORAGE_KEY = 'grooveon_pending_join_code';
+
+function readInitialInviteCode(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const fromUrl = extractInviteCodeFromUrl(window.location.href);
+    if (fromUrl) {
+      window.sessionStorage.setItem(PENDING_JOIN_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    const stored = window.sessionStorage.getItem(PENDING_JOIN_STORAGE_KEY);
+    if (stored) {
+      const normalized = normalizeInviteCode(stored);
+      if (isValidInviteCode(normalized)) {
+        return normalized;
+      }
+    }
+  } catch {
+    // Ignore URL/storage access issues
+  }
+  return '';
+}
 
 interface DemoSnapshot {
   band: Band;
@@ -64,6 +95,14 @@ function loadDemoState(): DemoSnapshot {
 
 export default function App() {
   const initialDemo = useMemo(() => loadDemoState(), []);
+  const initialJoinCode = useMemo(() => readInitialInviteCode(), []);
+  const initialSharedImport = useMemo(
+    () =>
+      extractSharedImportFromUrl(
+        typeof window !== 'undefined' ? window.location.href : '',
+      ),
+    [],
+  );
 
   // Auth & Cloud State
   const [authReady, setAuthReady] = useState(false);
@@ -86,8 +125,11 @@ export default function App() {
   const [demoRolePreview, setDemoRolePreview] = useState<BandRole>('leader');
 
   // Navigation, Connectivity, Stage Lock & Deep Links
-  const [activeTab, setActiveTab] = useState<NavTab>('stage');
-  const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => (initialJoinCode ? 'band' : 'stage'));
+  const [pendingJoinCode, setPendingJoinCode] = useState<string>(() => initialJoinCode);
+  const [pendingSharedImport, setPendingSharedImport] = useState<ImportedSongBundle | null>(
+    () => initialSharedImport,
+  );
   const [toastMessage, setToastMessage] = useState<string>('');
   const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
   const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -99,7 +141,12 @@ export default function App() {
   activeTabRef.current = activeTab;
   const stageLockedRef = useRef<boolean>(stageLocked);
   stageLockedRef.current = stageLocked;
+  const pendingJoinCodeRef = useRef<string>(pendingJoinCode);
+  pendingJoinCodeRef.current = pendingJoinCode;
+  const demoSnapshotRef = useRef({ band: demoBand, songs: demoSongs, setlists: demoSetlists });
+  demoSnapshotRef.current = { band: demoBand, songs: demoSongs, setlists: demoSetlists };
 
+  const isAuthenticated = Boolean(user);
   const isCloudMode = Boolean(user && cloudBand);
 
   const band = isCloudMode && cloudBand ? cloudBand : demoBand;
@@ -141,6 +188,19 @@ export default function App() {
     }
   }, [isCloudMode, demoBand, demoSongs, demoSetlists, demoMembers]);
 
+  // Persist pending WhatsApp/deep-link invite code across OAuth redirects
+  useEffect(() => {
+    try {
+      if (pendingJoinCode) {
+        window.sessionStorage.setItem(PENDING_JOIN_STORAGE_KEY, pendingJoinCode);
+      } else {
+        window.sessionStorage.removeItem(PENDING_JOIN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pendingJoinCode]);
+
   // Network connectivity listener (shows unobtrusive offline stage banner)
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -151,15 +211,6 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
-
-  // Detect ?join=INVITE_CODE or /join/INVITE_CODE in URL (WhatsApp invite arrival)
-  useEffect(() => {
-    const code = extractInviteCodeFromUrl(window.location.href);
-    if (code) {
-      setPendingJoinCode(code);
-      setActiveTab('band');
-    }
   }, []);
 
   // Capacitor Native Shell: StatusBar, SplashScreen, Deep Links (grooveon://join/...) & Android Back Button
@@ -192,7 +243,11 @@ export default function App() {
     void completeGoogleRedirectSignIn().then(({ user: redirectUser, error }) => {
       if (!active) return;
       if (error) {
-        setAuthError('Google ile giriş tamamlanamadı. Lütfen tekrar deneyin.');
+        const msg = formatFirebaseAuthError(
+          error,
+          typeof window !== 'undefined' ? window.location.hostname : '',
+        );
+        if (msg) setAuthError(msg);
       } else if (redirectUser) {
         showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
       }
@@ -202,7 +257,7 @@ export default function App() {
     };
   }, []);
 
-  // Firebase Auth Readiness Gate
+  // Firebase Auth Readiness Gate (single subscription; reads refs to avoid re-subscribing on join)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -220,25 +275,31 @@ export default function App() {
         if (userBands.length > 0) {
           setCloudBands(userBands);
           setActiveCloudBandId(userBands[0].id);
-        } else if (!pendingJoinCode) {
+        } else if (!pendingJoinCodeRef.current) {
+          const snapshot = demoSnapshotRef.current;
           // Bootstrap a first cloud band from current demo repertoire so the leader is ready immediately
           const created = await createCloudBand({
-            bandName: demoBand.name,
+            bandName: snapshot.band.name,
             leaderName: nextUser.displayName || 'Grup Lideri',
             instrument: 'Elektro Gitar',
-            initialSongs: demoSongs,
-            initialSetlists: demoSetlists,
+            initialSongs: snapshot.songs,
+            initialSetlists: snapshot.setlists,
           });
           setCloudBands([created]);
           setActiveCloudBandId(created.id);
         }
       } catch (err) {
         console.error('Cloud band init error:', err);
-        setAuthError('Bulut grubu yüklenirken bir sorun oluştu.');
+        const formatted = formatFirestoreJoinError(err);
+        setAuthError(
+          formatted.includes('Gruba katılırken')
+            ? 'Bulut grubu yüklenirken bir sorun oluştu. İnternet bağlantınızı ve oturumunuzu kontrol edin.'
+            : formatted,
+        );
       }
     });
     return unsub;
-  }, [pendingJoinCode]);
+  }, []);
 
   // Real-time Firestore subscriptions for active cloud band
   useEffect(() => {
@@ -305,9 +366,12 @@ export default function App() {
         showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Giriş tamamlanamadı.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Google ile giriş yapılamadı. Tarayıcı açılır pencere iznini veya yönlendirmeyi kontrol edin.');
+      const msg = formatFirebaseAuthError(
+        err,
+        typeof window !== 'undefined' ? window.location.hostname : '',
+      );
+      if (msg) {
+        setAuthError(msg);
       }
     } finally {
       setAuthBusy(false);
@@ -339,12 +403,25 @@ export default function App() {
       displayName,
       instrument,
     });
+    setCloudBand(joined);
     setCloudBands((prev) => {
       const exists = prev.some((b) => b.id === joined.id);
       return exists ? prev : [joined, ...prev];
     });
     setActiveCloudBandId(joined.id);
     setPendingJoinCode('');
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('join') || url.searchParams.has('code')) {
+          url.searchParams.delete('join');
+          url.searchParams.delete('code');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      } catch {
+        // Ignore URL cleanup issues
+      }
+    }
     setActiveTab('stage');
     showToast(`"${joined.name}" canlı sahnesine bağlandın!`);
   }
@@ -367,6 +444,45 @@ export default function App() {
       );
     }
     showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
+  }
+
+  function clearImportUrlParams() {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('importSong') || url.searchParams.has('importRepertoire')) {
+        url.searchParams.delete('importSong');
+        url.searchParams.delete('importRepertoire');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore history issues
+    }
+  }
+
+  function handleImportSharedSongs(importedSongs: Song[]) {
+    if (importedSongs.length === 0) return;
+    if (isCloudMode && effectiveRole !== 'leader') {
+      showToast('Aktif bulut grubuna şarkı ekleme yetkisi kurucudadır.');
+      return;
+    }
+
+    if (isCloudMode && cloudBand) {
+      for (const item of importedSongs) {
+        void saveCloudSong(cloudBand.id, item, true);
+      }
+    } else {
+      setDemoSongs((prev) => [...importedSongs, ...prev]);
+    }
+    setPendingSharedImport(null);
+    clearImportUrlParams();
+    setActiveTab('repertoire');
+    showToast(`${importedSongs.length} şarkı repertuara eklendi!`);
+  }
+
+  function handleDismissSharedImport() {
+    setPendingSharedImport(null);
+    clearImportUrlParams();
   }
 
   function handleDeleteSong(songId: string) {
@@ -516,7 +632,7 @@ export default function App() {
       {/* TOP BAR CONTRACT: Strictly 3 zones with safe-area padding */}
       {!hideShellChrome && (
         <header className="pt-safe shrink-0 bg-[#121212]/95 backdrop-blur-xl border-b border-white/8 z-30">
-          <div className="h-12 md:h-14 px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
+          <div className="h-12 md:h-14 landscape-compact-header px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
             {/* Zone 1: Brand wordmark + live green indicator */}
             <button
               type="button"
@@ -586,6 +702,50 @@ export default function App() {
         </div>
       )}
 
+      {pendingSharedImport && (
+        <div
+          role="region"
+          aria-label="Paylaşılan şarkı içe aktarma"
+          data-testid="shared-import-banner"
+          className="px-4 lg:px-8 py-3 bg-[#181818] border-b border-[#1DB954]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
+        >
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <Share2 className="w-4 h-4 text-[#1ED760] shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-xs text-white min-w-0">
+              <strong className="text-[#1ED760] mr-1.5">
+                {pendingSharedImport.songs.length === 1
+                  ? 'Paylaşılan Şarkı:'
+                  : `Paylaşılan Repertuar (${pendingSharedImport.songs.length} şarkı):`}
+              </strong>
+              <span className="text-[#B3B3B3]">
+                {pendingSharedImport.songs
+                  .map((s) => s.title)
+                  .slice(0, 3)
+                  .join(', ')}
+                {pendingSharedImport.songs.length > 3 ? '...' : ''}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDismissSharedImport}
+              className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium bg-[#242424] hover:bg-[#282828] text-[#B3B3B3] hover:text-white rounded-full"
+            >
+              Vazgeç
+            </button>
+            <button
+              type="button"
+              onClick={() => handleImportSharedSongs(pendingSharedImport.songs)}
+              data-testid="confirm-shared-import-btn"
+              className="min-h-[36px] px-4 py-1.5 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] text-black rounded-full"
+            >
+              Repertuara Ekle
+            </button>
+          </div>
+        </div>
+      )}
+
       {toastMessage && (
         <div
           role="status"
@@ -612,69 +772,83 @@ export default function App() {
             onToggleStageLock={setStageLocked}
             onToggleDemoRole={setDemoRolePreview}
             onUpdateLiveState={handleUpdateLiveState}
+            onSaveSong={handleSaveSong}
+            onImportSongs={handleImportSharedSongs}
             onOpenSetlists={() => handleSwitchTab('setlists')}
           />
         )}
 
-        {activeTab === 'repertoire' && (
-          <RepertoireView
-            songs={songs}
-            activeSetlist={activeSetlist}
-            effectiveRole={effectiveRole}
-            onSaveSong={handleSaveSong}
-            onDeleteSong={handleDeleteSong}
-            onAddSongToActiveSetlist={handleAddSongToActiveSetlist}
-            onPlaySongNow={handlePlaySongNow}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center bg-[#121212] text-sm text-[#B3B3B3]">
+              Yükleniyor...
+            </div>
+          }
+        >
+          {activeTab === 'repertoire' && (
+            <RepertoireView
+              bandName={band.name}
+              songs={songs}
+              activeSetlist={activeSetlist}
+              effectiveRole={effectiveRole}
+              onSaveSong={handleSaveSong}
+              onImportSongs={handleImportSharedSongs}
+              onDeleteSong={handleDeleteSong}
+              onAddSongToActiveSetlist={handleAddSongToActiveSetlist}
+              onPlaySongNow={handlePlaySongNow}
+            />
+          )}
 
-        {activeTab === 'setlists' && (
-          <SetlistBuilderView
-            setlists={setlists}
-            activeSetlistId={band.activeSetlistId}
-            songs={songs}
-            effectiveRole={effectiveRole}
-            onSaveSetlist={handleSaveSetlist}
-            onDeleteSetlist={handleDeleteSetlist}
-            onActivateSetlistForStage={handleActivateSetlistForStage}
-            onOpenRepertoire={() => handleSwitchTab('repertoire')}
-            onPreviewExampleSong={() => {
-              const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
-              if (!existing) {
-                handleSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
-              }
-              handlePlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
-            }}
-          />
-        )}
+          {activeTab === 'setlists' && (
+            <SetlistBuilderView
+              bandName={band.name}
+              setlists={setlists}
+              activeSetlistId={band.activeSetlistId}
+              songs={songs}
+              effectiveRole={effectiveRole}
+              onSaveSetlist={handleSaveSetlist}
+              onDeleteSetlist={handleDeleteSetlist}
+              onActivateSetlistForStage={handleActivateSetlistForStage}
+              onOpenRepertoire={() => handleSwitchTab('repertoire')}
+              onPreviewExampleSong={() => {
+                const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
+                if (!existing) {
+                  handleSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+                }
+                handlePlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
+              }}
+            />
+          )}
 
-        {activeTab === 'band' && (
-          <BandInviteView
-            band={band}
-            allUserBands={cloudBands}
-            members={members}
-            presenceNowMs={presenceNowMs}
-            effectiveRole={effectiveRole}
-            isCloudMode={isCloudMode}
-            userEmail={user?.email ?? null}
-            userName={user?.displayName ?? null}
-            userUid={user?.uid ?? null}
-            authBusy={authBusy}
-            pendingJoinCode={pendingJoinCode}
-            onGoogleSignIn={handleGoogleSignIn}
-            onSignOut={handleSignOut}
-            onCreateNewBand={handleCreateNewCloudBand}
-            onJoinByCode={handleJoinByCode}
-            onSelectBand={(id) => {
-              setActiveCloudBandId(id);
-              handleSwitchTab('stage');
-            }}
-            onRegenerateInviteCode={handleRegenerateInviteCode}
-            onUpdateMemberInstrument={handleUpdateMemberInstrument}
-            onRemoveMember={handleRemoveMember}
-            onAddDemoMember={handleAddDemoMember}
-          />
-        )}
+          {activeTab === 'band' && (
+            <BandInviteView
+              band={band}
+              allUserBands={cloudBands}
+              members={members}
+              presenceNowMs={presenceNowMs}
+              effectiveRole={effectiveRole}
+              isAuthenticated={isAuthenticated}
+              isCloudMode={isCloudMode}
+              userEmail={user?.email ?? null}
+              userName={user?.displayName ?? null}
+              userUid={user?.uid ?? null}
+              authBusy={authBusy}
+              pendingJoinCode={pendingJoinCode}
+              onGoogleSignIn={handleGoogleSignIn}
+              onSignOut={handleSignOut}
+              onCreateNewBand={handleCreateNewCloudBand}
+              onJoinByCode={handleJoinByCode}
+              onSelectBand={(id) => {
+                setActiveCloudBandId(id);
+                handleSwitchTab('stage');
+              }}
+              onRegenerateInviteCode={handleRegenerateInviteCode}
+              onUpdateMemberInstrument={handleUpdateMemberInstrument}
+              onRemoveMember={handleRemoveMember}
+              onAddDemoMember={handleAddDemoMember}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* MOBILE BOTTOM TAB BAR (Spotify rule: active is crisp #FFFFFF, inactive is #B3B3B3, safe-area padded) */}
@@ -692,7 +866,7 @@ export default function App() {
                 type="button"
                 onClick={() => handleSwitchTab(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] landscape-compact-nav transition-colors ${
                   active ? 'text-white font-bold' : 'text-[#B3B3B3] hover:text-white'
                 }`}
               >

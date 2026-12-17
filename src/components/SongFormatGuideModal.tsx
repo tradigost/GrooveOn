@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Check, Copy, Play, Plus, X } from 'lucide-react';
+import { BookOpen, Check, Copy, Play, Plus, Timer, X } from 'lucide-react';
 import {
   BLANK_SONG_TEMPLATE,
   CHORDPRO_FORMAT_RULES,
@@ -8,6 +8,7 @@ import {
 } from '../data/songTemplates';
 import { parseChordPro } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
+import { FormattedLyricText } from './FormattedLyricText';
 
 interface SongFormatGuideModalProps {
   onClose: () => void;
@@ -241,6 +242,20 @@ export function SongFormatGuideModal({
                         </p>
                       );
                     }
+                    if (line.type === 'pause') {
+                      return (
+                        <div
+                          key={i}
+                          className="inline-flex items-center gap-2 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl px-3 py-1.5"
+                        >
+                          <Timer className="w-3.5 h-3.5 shrink-0" />
+                          <span>{line.pauseLabel}</span>
+                          <span className="font-mono bg-black/40 px-2 py-0.5 rounded-full">
+                            {line.pauseDurationSec} sn
+                          </span>
+                        </div>
+                      );
+                    }
 
                     const isChordOnly =
                       line.tokens.length > 0 &&
@@ -273,7 +288,11 @@ export function SongFormatGuideModal({
                               {tok.chord ?? '\u00A0'}
                             </span>
                             <span className="text-sm text-white whitespace-pre-wrap">
-                              {tok.lyric || '  '}
+                              {tok.lyric || tok.segments?.length ? (
+                                <FormattedLyricText segments={tok.segments} fallbackText={tok.lyric} />
+                              ) : (
+                                '  '
+                              )}
                             </span>
                           </span>
                         ))}

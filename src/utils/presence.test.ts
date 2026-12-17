@@ -72,3 +72,19 @@ test('summarizeBandPresence counts online members and sorts leader then online f
     ['l1', 'm2', 'm1'],
   );
 });
+
+test('computeMemberPresence respects exact ONLINE_THRESHOLD_MS boundary and hour labels', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(
+    computeMemberPresence({ isOnline: true, lastSeenAtMs: now - ONLINE_THRESHOLD_MS }, now).online,
+    true,
+  );
+  assert.equal(
+    computeMemberPresence({ isOnline: true, lastSeenAtMs: now - ONLINE_THRESHOLD_MS - 1 }, now).online,
+    false,
+  );
+  assert.equal(
+    computeMemberPresence({ isOnline: false, lastSeenAtMs: now - 3 * 3_600_000 }, now).statusLabel,
+    '3 sa önce',
+  );
+});

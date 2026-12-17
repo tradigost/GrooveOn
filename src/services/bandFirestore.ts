@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { Band, BandMember, LiveStageState, Setlist, Song } from '../types';
+import { formatFirestoreJoinError } from '../utils/authErrors';
 import { generateInviteCode, normalizeInviteCode } from '../utils/musicTheory';
 
 function sanitizeString(value: string, maxLen: number): string {
@@ -257,32 +258,45 @@ export async function joinBandByInviteCode(params: {
   if (!user) throw new Error('Gruba katılmak için önce Google ile giriş yapın.');
 
   const code = normalizeInviteCode(params.inviteCode);
-  const invitePath = `invites/${code}`;
   let bandId = '';
+  let leaderId = '';
   try {
     const inviteSnap = await getDoc(doc(db, 'invites', code));
     if (!inviteSnap.exists()) {
       throw new Error('Davet kodu geçersiz veya süresi dolmuş.');
     }
-    bandId = String(inviteSnap.data().bandId || '');
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Davet kodu')) {
-      throw error;
+    const inviteData = inviteSnap.data();
+    bandId = String(inviteData.bandId || '');
+    leaderId = String(inviteData.leaderId || '');
+    if (!bandId) {
+      throw new Error('Davet kodu geçersiz veya süresi dolmuş.');
     }
-    handleFirestoreError(error, OperationType.GET, invitePath);
+  } catch (error) {
+    console.error('Invite lookup failed:', error);
+    throw new Error(formatFirestoreJoinError(error));
   }
 
-  const memberPath = `bands/${bandId}/members/${user.uid}`;
+  const memberRef = doc(db, 'bands', bandId, 'members', user.uid);
   const safeName = sanitizeString(params.displayName || user.displayName || 'Grup Üyesi', 80) || 'Grup Üyesi';
   const safeInstrument = sanitizeString(params.instrument || 'Vokal', 40) || 'Vokal';
 
   try {
-    const existingMember = await getDoc(doc(db, 'bands', bandId, 'members', user.uid));
-    if (!existingMember.exists()) {
-      await setDoc(doc(db, 'bands', bandId, 'members', user.uid), {
+    // Non-members cannot read /bands/{bandId}/members/{uid} before creating their doc
+    // due to firestore.rules (canAccessBand requires existing membership or leader status).
+    let alreadyMember = false;
+    try {
+      const existingMember = await getDoc(memberRef);
+      alreadyMember = existingMember.exists();
+    } catch {
+      alreadyMember = false;
+    }
+
+    if (!alreadyMember) {
+      const role = leaderId === user.uid ? 'leader' : 'member';
+      await setDoc(memberRef, {
         uid: user.uid,
         displayName: safeName,
-        role: 'member',
+        role,
         instrument: safeInstrument,
         inviteCode: code,
         isOnline: true,
@@ -291,7 +305,7 @@ export async function joinBandByInviteCode(params: {
         updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(doc(db, 'bands', bandId, 'members', user.uid), {
+      await updateDoc(memberRef, {
         isOnline: true,
         lastSeenAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -315,10 +329,8 @@ export async function joinBandByInviteCode(params: {
       liveState: d.liveState as LiveStageState,
     };
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Grup bulunamadı')) {
-      throw error;
-    }
-    handleFirestoreError(error, OperationType.CREATE, memberPath);
+    console.error('Band join failed:', error);
+    throw new Error(formatFirestoreJoinError(error));
   }
 }
 

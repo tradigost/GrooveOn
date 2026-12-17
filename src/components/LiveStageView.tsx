@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
   Coffee,
   Eye,
   FastForward,
+  Keyboard,
   ListMusic,
   Lock,
   Maximize2,
@@ -16,10 +17,16 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Save,
   Send,
+  Share2,
   Shield,
   SlidersHorizontal,
+  Sparkles,
+  Timer,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -38,11 +45,53 @@ import {
   calculateTapBpm,
   computeScrollVelocityPxPerSec,
   formatDuration,
+  formatScrollSpeed,
   parseChordPro,
+  stepScrollSpeed,
+  transposeChordProContent,
   transposeKey,
 } from '../utils/musicTheory';
+import { computeBeatIntervalMs, MetronomeAudioEngine } from '../utils/metronomeAudio';
+import { resolveStageShortcut, STAGE_SHORTCUT_LEGEND } from '../utils/stageShortcuts';
 import { summarizeBandPresence } from '../utils/presence';
 import { createWakeLockManager, triggerHaptic } from '../services/nativeBridge';
+import { FormattedLyricText } from './FormattedLyricText';
+import { StagePauseOverlay } from './StagePauseOverlay';
+
+const ShareModal = lazy(() =>
+  import('./ShareModal').then((m) => ({ default: m.ShareModal })),
+);
+
+const SONG_TRANSPOSE_STORAGE_KEY = 'grooveon_song_transposes_v1';
+
+function loadSavedTranspose(songId: string): number {
+  if (!songId || typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(SONG_TRANSPOSE_STORAGE_KEY);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const val = Number(map?.[songId]);
+    return Number.isFinite(val) ? Math.min(11, Math.max(-11, Math.round(val))) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveSongTranspose(songId: string, semitones: number) {
+  if (!songId || typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(SONG_TRANSPOSE_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    if (semitones === 0) {
+      delete map[songId];
+    } else {
+      map[songId] = semitones;
+    }
+    window.localStorage.setItem(SONG_TRANSPOSE_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage issues
+  }
+}
 
 interface LiveStageViewProps {
   band: Band;
@@ -57,6 +106,8 @@ interface LiveStageViewProps {
   onToggleStageLock?: (locked: boolean) => void;
   onToggleDemoRole: (role: BandRole) => void;
   onUpdateLiveState: (next: LiveStageState) => void;
+  onSaveSong?: (song: Song, isNew: boolean) => void;
+  onImportSongs?: (songs: Song[]) => void;
   onOpenSetlists: () => void;
 }
 
@@ -80,6 +131,8 @@ export function LiveStageView({
   onToggleStageLock,
   onToggleDemoRole,
   onUpdateLiveState,
+  onSaveSong,
+  onImportSongs,
   onOpenSetlists,
 }: LiveStageViewProps) {
   const isLeader = effectiveRole === 'leader';
@@ -120,13 +173,17 @@ export function LiveStageView({
   }, [band.liveState.nextSongId, songsById, currentSetlistIdx, setlistItems]);
 
   // Personal (local per musician) readability settings
-  const [transpose, setTranspose] = useState(0);
+  const [transpose, setTranspose] = useState(() =>
+    currentSong ? loadSavedTranspose(currentSong.id) : 0,
+  );
   const [fontScale, setFontScale] = useState<FontScale>('md');
   const [viewMode, setViewMode] = useState<StageViewMode>('chords_lyrics');
   const [localScrolling, setLocalScrolling] = useState(false);
   const [localSpeed, setLocalSpeed] = useState(band.liveState.scrollSpeed || 1.0);
   const [followLeaderScroll, setFollowLeaderScroll] = useState(true);
   const [metronomeOn, setMetronomeOn] = useState(false);
+  const [metronomeSoundOn, setMetronomeSoundOn] = useState(false);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [beatIndex, setBeatIndex] = useState(0);
   const [tapTimestamps, setTapTimestamps] = useState<number[]>([]);
   const [overrideBpm, setOverrideBpm] = useState<number | null>(null);
@@ -139,18 +196,46 @@ export function LiveStageView({
   const [dismissedCueTs, setDismissedCueTs] = useState(0);
   const [scrollProgress, setScrollProgress] = useState(0);
 
+  // Moving BPM-coordinated flow highlight & solo pause countdown
+  const [flowHighlightOn, setFlowHighlightOn] = useState(true);
+  const [activeLineIndex, setActiveLineIndex] = useState(0);
+  const [activeLineProgress, setActiveLineProgress] = useState(0);
+  const [pauseDurationOverrides, setPauseDurationOverrides] = useState<Record<string, number>>({});
+  const [activePause, setActivePause] = useState<{
+    lineIdx: number;
+    label: string;
+    totalSec: number;
+    remainingMs: number;
+  } | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+
   const presence = useMemo(
     () => summarizeBandPresence(members, presenceNowMs),
     [members, presenceNowMs],
   );
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const lineRefs = useRef<Map<number, HTMLElement>>(new Map());
   const wakeLockManagerRef = useRef<ReturnType<typeof createWakeLockManager> | null>(null);
   if (!wakeLockManagerRef.current) {
     wakeLockManagerRef.current = createWakeLockManager();
   }
+  const audioEngineRef = useRef<MetronomeAudioEngine | null>(null);
+  if (!audioEngineRef.current) {
+    audioEngineRef.current = new MetronomeAudioEngine();
+  }
   const lastSongIdRef = useRef<string>('');
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const triggeredPauseLinesRef = useRef<Set<number>>(new Set());
+  const lastFlashDigitRef = useRef<number | null>(null);
+  const activeLineIndexRef = useRef<number>(activeLineIndex);
+  activeLineIndexRef.current = activeLineIndex;
+  const activeLineProgressRef = useRef<number>(activeLineProgress);
+  activeLineProgressRef.current = activeLineProgress;
+  const activePauseRef = useRef(activePause);
+  activePauseRef.current = activePause;
+  const metronomeSoundRef = useRef(metronomeSoundOn);
+  metronomeSoundRef.current = metronomeSoundOn;
 
   const effectiveBpm = overrideBpm ?? currentSong?.bpm ?? 110;
   const isScrollingActive = followLeaderScroll && !isLeader
@@ -159,30 +244,129 @@ export function LiveStageView({
       ? band.liveState.isScrolling
       : localScrolling;
 
-  const effectiveSpeed = followLeaderScroll ? band.liveState.scrollSpeed || localSpeed : localSpeed;
+  const effectiveSpeed = isLeader
+    ? localSpeed
+    : followLeaderScroll
+      ? band.liveState.scrollSpeed || localSpeed
+      : localSpeed;
 
-  // Reset scroll position & personal BPM override when active song changes
+  const parsedLines = useMemo(
+    () => parseChordPro(currentSong?.content || '', transpose),
+    [currentSong?.content, transpose],
+  );
+  const parsedLinesRef = useRef(parsedLines);
+  parsedLinesRef.current = parsedLines;
+
+  const firstHighlightableLineIdx = useMemo(() => {
+    const idx = parsedLines.findIndex(
+      (l) => l.type === 'lyric' || l.type === 'pause' || l.type === 'section',
+    );
+    return idx >= 0 ? idx : 0;
+  }, [parsedLines]);
+
+  function getPauseDurationSec(songId: string, lineIdx: number, baseSec: number): number {
+    return pauseDurationOverrides[`${songId}:${lineIdx}`] ?? baseSec;
+  }
+
+  function startPauseHold(lineIdx: number, label: string, durationSec: number) {
+    triggeredPauseLinesRef.current.add(lineIdx);
+    lastFlashDigitRef.current = null;
+    audioEngineRef.current?.unlock();
+    void triggerHaptic('medium');
+    setActivePause({
+      lineIdx,
+      label,
+      totalSec: durationSec,
+      remainingMs: durationSec * 1000,
+    });
+  }
+
+  const syncFlowAndTriggerPauseRef = useRef<(el: HTMLDivElement, allowTrigger: boolean) => void>(
+    () => {},
+  );
+  syncFlowAndTriggerPauseRef.current = (el, allowTrigger) => {
+    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+    setScrollProgress(Math.min(100, Math.round((el.scrollTop / maxScroll) * 100)));
+
+    const lines = parsedLinesRef.current;
+    if (lines.length === 0) return;
+
+    let bestIdx = firstHighlightableLineIdx;
+    let bestProg = 0;
+
+    if (el.scrollTop >= 4) {
+      const containerTop = el.getBoundingClientRect().top;
+      const focusY = el.scrollTop + el.clientHeight * 0.28;
+      for (const [idx, node] of lineRefs.current.entries()) {
+        const line = lines[idx];
+        if (!line || line.type === 'empty') continue;
+        const nodeTop = node.getBoundingClientRect().top - containerTop + el.scrollTop;
+        if (nodeTop <= focusY + 12) {
+          if (idx >= bestIdx) {
+            bestIdx = idx;
+            const rawProg = (focusY - nodeTop) / Math.max(28, node.offsetHeight);
+            bestProg = Math.min(1, Math.max(0, rawProg));
+          }
+        }
+      }
+    }
+
+    if (bestIdx !== activeLineIndexRef.current) {
+      setActiveLineIndex(bestIdx);
+    }
+    if (Math.abs(bestProg - activeLineProgressRef.current) >= 0.04 || bestProg === 0) {
+      setActiveLineProgress(bestProg);
+    }
+
+    if (allowTrigger && !activePauseRef.current && currentSong) {
+      const activeLine = lines[bestIdx];
+      if (activeLine?.type === 'pause' && !triggeredPauseLinesRef.current.has(bestIdx)) {
+        const dur = getPauseDurationSec(
+          currentSong.id,
+          bestIdx,
+          activeLine.pauseDurationSec ?? 12,
+        );
+        startPauseHold(bestIdx, activeLine.pauseLabel || 'Solo / Duruş', dur);
+      }
+    }
+  };
+
+  // Reset scroll position, count-in, pause holds & load saved transpose when active song changes
   useEffect(() => {
     if (currentSong && currentSong.id !== lastSongIdRef.current) {
       lastSongIdRef.current = currentSong.id;
       setOverrideBpm(null);
+      setCountInBeat(null);
+      setActivePause(null);
+      lastFlashDigitRef.current = null;
+      triggeredPauseLinesRef.current.clear();
+      setTranspose(loadSavedTranspose(currentSong.id));
       setScrollProgress(0);
+      setActiveLineIndex(firstHighlightableLineIdx);
+      setActiveLineProgress(0);
       if (scrollerRef.current) {
         scrollerRef.current.scrollTop = 0;
       }
     }
-  }, [currentSong?.id]);
+  }, [currentSong?.id, firstHighlightableLineIdx]);
 
-  // Sync local speed slider when leader adjusts speed
+  // Ensure initial active highlight line stays valid on line mode switches
   useEffect(() => {
-    if (followLeaderScroll && band.liveState.scrollSpeed) {
+    if (activeLineIndex < firstHighlightableLineIdx) {
+      setActiveLineIndex(firstHighlightableLineIdx);
+    }
+  }, [firstHighlightableLineIdx, activeLineIndex]);
+
+  // Sync local speed slider when follower tracks leader speed
+  useEffect(() => {
+    if (!isLeader && followLeaderScroll && band.liveState.scrollSpeed) {
       setLocalSpeed(band.liveState.scrollSpeed);
     }
-  }, [band.liveState.scrollSpeed, followLeaderScroll]);
+  }, [band.liveState.scrollSpeed, followLeaderScroll, isLeader]);
 
-  // Auto-scroll loop via requestAnimationFrame
+  // Auto-scroll loop via requestAnimationFrame (pauses cleanly while solo pause hold is active)
   useEffect(() => {
-    if (!isScrollingActive) return;
+    if (!isScrollingActive || activePause !== null) return;
     let rafId = 0;
     let lastTime = performance.now();
     let carry = 0;
@@ -200,8 +384,7 @@ export function LiveStageView({
         if (wholePx >= 1) {
           carry -= wholePx;
           el.scrollTop += wholePx;
-          const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-          setScrollProgress(Math.min(100, Math.round((el.scrollTop / maxScroll) * 100)));
+          syncFlowAndTriggerPauseRef.current(el, true);
         }
       }
       rafId = requestAnimationFrame(step);
@@ -209,48 +392,211 @@ export function LiveStageView({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [isScrollingActive, effectiveBpm, effectiveSpeed]);
+  }, [isScrollingActive, activePause !== null, effectiveBpm, effectiveSpeed]);
 
-  // Visual silent metronome synced to BPM
+  // Live 60fps solo/pause countdown loop + 3-2-1 flash haptic & audio cues
+  useEffect(() => {
+    if (!activePauseRef.current) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dtMs = Math.min(120, now - lastTime);
+      lastTime = now;
+      let finished = false;
+      let nextFlashDigit: number | null = null;
+
+      setActivePause((curr) => {
+        if (!curr) return null;
+        const nextMs = Math.max(0, curr.remainingMs - dtMs);
+        if (nextMs <= 0) {
+          finished = true;
+          return null;
+        }
+        const secLeft = nextMs / 1000;
+        if (secLeft <= 3) {
+          nextFlashDigit = Math.ceil(secLeft);
+        }
+        return { ...curr, remainingMs: nextMs };
+      });
+
+      if (nextFlashDigit !== null && nextFlashDigit !== lastFlashDigitRef.current) {
+        lastFlashDigitRef.current = nextFlashDigit;
+        void triggerHaptic('medium');
+        if (metronomeSoundRef.current) {
+          audioEngineRef.current?.playClick(3 - nextFlashDigit, true);
+        }
+      }
+
+      if (finished) {
+        lastFlashDigitRef.current = null;
+        void triggerHaptic('success');
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollTop += 6;
+        }
+        return;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [Boolean(activePause)]);
+
+  // Visual + optional Web Audio metronome synced to BPM
   useEffect(() => {
     if (!metronomeOn) {
       setBeatIndex(0);
       return;
     }
-    const intervalMs = Math.max(220, Math.round(60000 / Math.max(40, effectiveBpm)));
+    const intervalMs = computeBeatIntervalMs(effectiveBpm);
+    if (metronomeSoundOn) {
+      audioEngineRef.current?.playClick(0, false);
+    }
+    let step = 0;
     const timer = window.setInterval(() => {
-      setBeatIndex((prev) => (prev + 1) % 4);
+      step = (step + 1) % 4;
+      setBeatIndex(step);
+      if (metronomeSoundOn) {
+        audioEngineRef.current?.playClick(step, false);
+      }
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [metronomeOn, effectiveBpm]);
+  }, [metronomeOn, metronomeSoundOn, effectiveBpm]);
 
-  // Spacebar shortcut for auto-scroll Play/Pause (ignored when typing in an input)
+  // 4-Beat Count-In before starting auto-scroll
+  const countInFinishRef = useRef<() => void>(() => {});
+  countInFinishRef.current = () => {
+    if (isLeader) {
+      if (!band.liveState.isScrolling) {
+        ensureWakeLockWhenScrolling(true);
+        onUpdateLiveState({
+          ...band.liveState,
+          isScrolling: true,
+          scrollSpeed: localSpeed,
+        });
+      }
+    } else {
+      ensureWakeLockWhenScrolling(true);
+      setLocalScrolling(true);
+    }
+  };
+
+  useEffect(() => {
+    if (countInBeat === null) return;
+    const intervalMs = computeBeatIntervalMs(effectiveBpm);
+    audioEngineRef.current?.playClick(countInBeat - 1, true);
+    void triggerHaptic(countInBeat === 1 ? 'medium' : 'light');
+
+    const timer = window.setTimeout(() => {
+      if (countInBeat < 4) {
+        setCountInBeat(countInBeat + 1);
+      } else {
+        setCountInBeat(null);
+        countInFinishRef.current();
+      }
+    }, intervalMs);
+    return () => window.clearTimeout(timer);
+  }, [countInBeat, effectiveBpm]);
+
+  // Bluetooth Pedal & Keyboard Shortcuts (uses ref so listener never churns)
+  const shortcutHandlersRef = useRef<(action: NonNullable<ReturnType<typeof resolveStageShortcut>>) => void>(() => {});
+  shortcutHandlersRef.current = (action) => {
+    switch (action) {
+      case 'toggle_scroll':
+        if (activePauseRef.current) {
+          setActivePause(null);
+          lastFlashDigitRef.current = null;
+          void triggerHaptic('light');
+        } else {
+          handleToggleScroll();
+        }
+        break;
+      case 'next_song':
+        handleStepSong(1);
+        break;
+      case 'prev_song':
+        handleStepSong(-1);
+        break;
+      case 'page_down':
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollBy({
+            top: Math.max(120, Math.round(scrollerRef.current.clientHeight * 0.65)),
+            behavior: 'smooth',
+          });
+        }
+        break;
+      case 'page_up':
+        if (scrollerRef.current) {
+          scrollerRef.current.scrollBy({
+            top: -Math.max(120, Math.round(scrollerRef.current.clientHeight * 0.65)),
+            behavior: 'smooth',
+          });
+        }
+        break;
+      case 'reset_scroll':
+        handleResetScroll();
+        break;
+      case 'speed_up':
+        handleAdjustSpeed(1);
+        break;
+      case 'speed_down':
+        handleAdjustSpeed(-1);
+        break;
+      case 'toggle_stage_lock':
+        if (onToggleStageLock) {
+          void triggerHaptic('medium');
+          onToggleStageLock(!stageLocked);
+        }
+        break;
+      case 'escape':
+        if (activePauseRef.current) {
+          setActivePause(null);
+          lastFlashDigitRef.current = null;
+        } else if (countInBeat !== null) {
+          setCountInBeat(null);
+        } else if (mobileQueueOpen) {
+          setMobileQueueOpen(false);
+        } else if (stageLocked && onToggleStageLock) {
+          onToggleStageLock(false);
+        }
+        break;
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        handleToggleScroll();
-      }
+      const action = resolveStageShortcut({
+        code: e.code,
+        key: e.key,
+        repeat: e.repeat,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        targetTagName: target?.tagName,
+        targetIsContentEditable: target?.isContentEditable,
+      });
+      if (!action) return;
+      e.preventDefault();
+      shortcutHandlersRef.current(action);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
-  // Clean up Wake Lock on unmount
+  // Clean up Wake Lock and Web Audio context on unmount
   useEffect(() => {
     return () => {
       if (wakeLockManagerRef.current) {
         void wakeLockManagerRef.current.release();
       }
+      if (audioEngineRef.current) {
+        audioEngineRef.current.dispose();
+      }
     };
   }, []);
-
-  const parsedLines = useMemo(
-    () => parseChordPro(currentSong?.content || '', transpose),
-    [currentSong?.content, transpose],
-  );
 
   const displayedKey = currentSong ? transposeKey(currentSong.key, transpose) : '-';
 
@@ -338,9 +684,9 @@ export function LiveStageView({
     }
   }
 
-  function handleAdjustSpeed(delta: number) {
+  function handleAdjustSpeed(direction: -1 | 1) {
     void triggerHaptic('light');
-    const nextSpeed = Math.round(Math.min(3.0, Math.max(0.4, effectiveSpeed + delta)) * 10) / 10;
+    const nextSpeed = stepScrollSpeed(effectiveSpeed, direction);
     setLocalSpeed(nextSpeed);
     if (isLeader) {
       onUpdateLiveState({
@@ -352,10 +698,50 @@ export function LiveStageView({
 
   function handleResetScroll() {
     void triggerHaptic('light');
+    triggeredPauseLinesRef.current.clear();
+    lastFlashDigitRef.current = null;
+    setActivePause(null);
+    setActiveLineIndex(firstHighlightableLineIdx);
+    setActiveLineProgress(0);
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
       setScrollProgress(0);
     }
+  }
+
+  function handleSetTranspose(nextValue: number) {
+    void triggerHaptic('light');
+    const clamped = Math.min(11, Math.max(-11, Math.round(nextValue)));
+    setTranspose(clamped);
+    if (currentSong) {
+      saveSongTranspose(currentSong.id, clamped);
+    }
+  }
+
+  function handleSaveTransposedKey() {
+    if (!isLeader || !onSaveSong || !currentSong || transpose === 0) return;
+    void triggerHaptic('medium');
+    onSaveSong(
+      {
+        ...currentSong,
+        key: transposeKey(currentSong.key, transpose),
+        content: transposeChordProContent(currentSong.content, transpose),
+      },
+      false,
+    );
+    setTranspose(0);
+    saveSongTranspose(currentSong.id, 0);
+  }
+
+  function handleAdjustPauseDuration(lineIdx: number, baseSec: number, delta: number) {
+    if (!currentSong) return;
+    void triggerHaptic('light');
+    const currentDur = getPauseDurationSec(currentSong.id, lineIdx, baseSec);
+    const nextDur = Math.min(300, Math.max(1, currentDur + delta));
+    setPauseDurationOverrides((prev) => ({
+      ...prev,
+      [`${currentSong.id}:${lineIdx}`]: nextDur,
+    }));
   }
 
   function handleSendCue(label: string, type: CueType) {
@@ -396,6 +782,28 @@ export function LiveStageView({
     if (computed) {
       setOverrideBpm(computed);
     }
+  }
+
+  function handleToggleMetronomeSound() {
+    void triggerHaptic('light');
+    audioEngineRef.current?.unlock();
+    setMetronomeSoundOn((prev) => {
+      const next = !prev;
+      if (next && !metronomeOn) {
+        setMetronomeOn(true);
+      }
+      return next;
+    });
+  }
+
+  function handleStartCountIn() {
+    void triggerHaptic('medium');
+    audioEngineRef.current?.unlock();
+    if (countInBeat !== null) {
+      setCountInBeat(null);
+      return;
+    }
+    setCountInBeat(1);
   }
 
   async function handleToggleWakeLock() {
@@ -816,13 +1224,13 @@ export function LiveStageView({
 
         {/* NOW PLAYING + UP NEXT HEADER (Hidden in Stage Focus Lock) */}
         {!stageLocked && (
-          <div className="px-4 lg:px-8 py-3.5 sm:py-4 bg-[#181818] border-b border-white/8">
+          <div className="px-4 lg:px-8 py-3.5 sm:py-4 landscape-stage-header bg-[#181818] border-b border-white/8">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h1
                     data-testid="current-song-title"
-                    className="text-xl sm:text-2xl lg:text-3xl font-display font-bold text-white tracking-tight truncate"
+                    className="text-xl sm:text-2xl lg:text-3xl landscape-stage-title font-display font-bold text-white tracking-tight truncate"
                   >
                     {currentSong ? currentSong.title : 'Şarkı Seçilmedi'}
                   </h1>
@@ -871,6 +1279,23 @@ export function LiveStageView({
                   </div>
                 )}
 
+                {/* Quick Share Current Song */}
+                {currentSong && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setShareModalOpen(true);
+                    }}
+                    data-testid="stage-share-song-btn"
+                    aria-label="Aktif şarkıyı paylaş"
+                    title="Şarkıyı paylaş"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-[#B3B3B3] hover:text-[#1ED760] transition-colors shrink-0"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                )}
+
                 {/* Mobile Queue Drawer Trigger */}
                 <button
                   type="button"
@@ -887,9 +1312,9 @@ export function LiveStageView({
               </div>
             </div>
 
-            {/* Stage Note Line */}
+            {/* Stage Note Line (Hidden in short landscape mode for maximum lyric space) */}
             {currentSong?.stageNotes && (
-              <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed">
+              <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed landscape-hide-note">
                 <span className="font-semibold text-[#FFA42B] mr-1.5">Sahne Notu:</span>
                 {currentSong.stageNotes}
               </p>
@@ -899,10 +1324,10 @@ export function LiveStageView({
 
         {/* TELEPROMPTER & MUSICIAN CONTROLS TOOLBAR (Hidden in Stage Focus Lock) */}
         {!stageLocked && (
-          <div className="px-4 lg:px-6 py-2 bg-[#121212] border-b border-white/8 space-y-2">
+          <div className="px-4 lg:px-6 py-2 landscape-toolbar bg-[#121212] border-b border-white/8 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap xl:flex-nowrap">
-              {/* Left: Primary Auto-scroll & Speed Controls */}
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              {/* Left: Primary Auto-scroll, Speed (<0.4x supported) & Always-Visible Transpose */}
+              <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={handleToggleScroll}
@@ -927,22 +1352,22 @@ export function LiveStageView({
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
 
-                {/* Speed Stepper */}
+                {/* Speed Stepper (0.1x to 3.0x) */}
                 <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleAdjustSpeed(-0.2)}
+                    onClick={() => handleAdjustSpeed(-1)}
                     aria-label="Akış hızını azalt"
                     className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="px-1.5 text-xs font-mono tabular-nums text-white whitespace-nowrap" data-testid="scroll-speed-value">
-                    {effectiveSpeed.toFixed(1)}x
+                  <span className="px-1.5 text-xs font-mono tabular-nums text-white whitespace-nowrap min-w-[38px] text-center" data-testid="scroll-speed-value">
+                    {formatScrollSpeed(effectiveSpeed)}
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleAdjustSpeed(0.2)}
+                    onClick={() => handleAdjustSpeed(1)}
                     aria-label="Akış hızını artır"
                     className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
@@ -950,44 +1375,50 @@ export function LiveStageView({
                   </button>
                 </div>
 
-                {/* Visual Metronome & Tap Tempo (desktop/tablet inline) */}
-                <div className="hidden md:flex items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px] shrink-0">
+                {/* Always-Visible Transpose Control (-11..+11) */}
+                <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
+                  <span className="hidden sm:inline pl-2.5 pr-1 text-[11px] text-[#B3B3B3] whitespace-nowrap">
+                    Ton
+                  </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      void triggerHaptic('light');
-                      setMetronomeOn((v) => !v);
-                    }}
-                    aria-pressed={metronomeOn}
-                    className={`text-xs font-semibold whitespace-nowrap transition-colors ${
-                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
-                    }`}
+                    onClick={() => handleSetTranspose(transpose - 1)}
+                    aria-label="Yarım ton düşür"
+                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
                   >
-                    Metronom
+                    <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <div className="flex items-center gap-1 ml-0.5" aria-hidden="true">
-                    {[0, 1, 2, 3].map((b) => (
-                      <span
-                        key={b}
-                        className={`w-1.5 h-1.5 rounded-full transition-transform duration-75 ${
-                          metronomeOn && beatIndex === b
-                            ? b === 0
-                              ? 'bg-[#FFA42B] scale-125'
-                              : 'bg-[#1ED760] scale-110'
-                            : 'bg-white/15'
-                        }`}
-                      />
-                    ))}
-                  </div>
                   <button
                     type="button"
-                    onClick={handleTapTempo}
-                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
-                    title="Ritime dokunarak BPM ölç"
+                    onClick={() => handleSetTranspose(0)}
+                    title="Orijinal tona sıfırla"
+                    className="px-1.5 text-xs font-mono tabular-nums text-[#1ED760] font-bold min-w-[30px] text-center whitespace-nowrap"
                   >
-                    Tap
+                    {displayedKey}
+                    {transpose !== 0 ? ` ${transpose > 0 ? '+' : ''}${transpose}` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetTranspose(transpose + 1)}
+                    aria-label="Yarım ton yükselt"
+                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {isLeader && transpose !== 0 && onSaveSong && currentSong && (
+                  <button
+                    type="button"
+                    onClick={handleSaveTransposedKey}
+                    data-testid="save-transposed-key-btn"
+                    title="Yeni tonu ve akorları şarkıya kalıcı kaydet"
+                    className="inline-flex items-center gap-1 min-h-[36px] px-3 py-1 text-[11px] font-bold bg-[#1DB954]/15 hover:bg-[#1DB954] text-[#1ED760] hover:text-black border border-[#1DB954]/40 rounded-full transition-colors whitespace-nowrap"
+                  >
+                    <Save className="w-3 h-3" />
+                    Tonu Kaydet
+                  </button>
+                )}
               </div>
 
               {/* Mobile secondary settings toggle (keeps mobile toolbar compact) */}
@@ -1014,21 +1445,22 @@ export function LiveStageView({
                     setMobileControlsOpen((v) => !v);
                   }}
                   aria-expanded={mobileControlsOpen}
+                  data-testid="mobile-stage-settings-btn"
                   className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
-                    mobileControlsOpen || transpose !== 0 || metronomeOn
+                    mobileControlsOpen || metronomeOn || metronomeSoundOn
                       ? 'bg-white text-black border-white'
                       : 'bg-[#242424] border-white/10 text-white'
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Ayarlar{transpose !== 0 ? ` (${transpose > 0 ? `+${transpose}` : transpose})` : ''}</span>
+                  <span>Ayarlar</span>
                 </button>
               </div>
 
               {/* Right: Personal Musician Controls (Desktop inline, Mobile expandable) */}
-              <div className={`${mobileControlsOpen ? 'flex w-full pt-2 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap md:flex-nowrap shrink-0`}>
-                {/* Mobile-only Metronome */}
-                <div className="flex md:hidden items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px]">
+              <div className={`${mobileControlsOpen ? 'flex w-full pt-2 border-t border-white/6' : 'hidden'} md:flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0`}>
+                {/* Unified Metronome, Web Audio Click, 4-Beat Count-In & Tap Tempo */}
+                <div className="flex items-center gap-1.5 bg-[#242424] border border-white/10 rounded-full px-3 min-h-[40px] shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1036,8 +1468,8 @@ export function LiveStageView({
                       setMetronomeOn((v) => !v);
                     }}
                     aria-pressed={metronomeOn}
-                    className={`text-xs font-semibold whitespace-nowrap ${
-                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3]'
+                    className={`text-xs font-semibold whitespace-nowrap transition-colors ${
+                      metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
                     Metronom
@@ -1046,58 +1478,71 @@ export function LiveStageView({
                     {[0, 1, 2, 3].map((b) => (
                       <span
                         key={b}
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          metronomeOn && beatIndex === b ? (b === 0 ? 'bg-[#FFA42B]' : 'bg-[#1ED760]') : 'bg-white/15'
+                        className={`w-1.5 h-1.5 rounded-full transition-transform duration-75 ${
+                          metronomeOn && beatIndex === b
+                            ? b === 0
+                              ? 'bg-[#FFA42B] scale-125'
+                              : 'bg-[#1ED760] scale-110'
+                            : 'bg-white/15'
                         }`}
                       />
                     ))}
                   </div>
                   <button
                     type="button"
+                    onClick={handleToggleMetronomeSound}
+                    aria-pressed={metronomeSoundOn}
+                    aria-label="Sesli metronom klikini aç veya kapat"
+                    title="Sesli Klik (Web Audio)"
+                    data-testid="metronome-sound-toggle"
+                    className={`p-1.5 rounded-full transition-colors ${
+                      metronomeSoundOn ? 'text-[#1ED760] bg-[#1DB954]/15' : 'text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    {metronomeSoundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartCountIn}
+                    data-testid="count-in-btn"
+                    title="4 vuruş sayım (1-2-3-4) sonrası akışı başlat"
+                    className={`px-2 py-1 rounded-full text-[11px] font-mono font-bold transition-colors whitespace-nowrap ${
+                      countInBeat !== null
+                        ? 'bg-[#FFA42B] text-black'
+                        : 'bg-[#181818] text-white hover:bg-[#1DB954] hover:text-black'
+                    }`}
+                  >
+                    1-2-3-4
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleTapTempo}
-                    className="ml-1 pl-2 border-l border-white/10 text-[11px] font-mono text-white"
+                    className="pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
+                    title="Ritime dokunarak BPM ölç"
                   >
                     Tap
                   </button>
                 </div>
 
-                {/* Personal Transpose */}
-                <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
-                  <span className="pl-2.5 pr-1 text-[11px] text-[#B3B3B3] whitespace-nowrap">Ton</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void triggerHaptic('light');
-                      setTranspose((t) => Math.max(-6, t - 1));
-                    }}
-                    aria-label="Yarım ton düşür"
-                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void triggerHaptic('light');
-                      setTranspose(0);
-                    }}
-                    title="Orijinal tona sıfırla"
-                    className="px-1 text-xs font-mono tabular-nums text-[#1ED760] font-bold min-w-[24px] text-center"
-                  >
-                    {transpose > 0 ? `+${transpose}` : transpose}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void triggerHaptic('light');
-                      setTranspose((t) => Math.min(6, t + 1));
-                    }}
-                    aria-label="Yarım ton yükselt"
-                    className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {/* Moving BPM Flow Highlight Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setFlowHighlightOn((v) => !v);
+                  }}
+                  aria-pressed={flowHighlightOn}
+                  data-testid="flow-highlight-toggle"
+                  title="BPM ile koordineli hareketli satır vurgusu"
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                    flowHighlightOn
+                      ? 'bg-[#1DB954]/15 border-[#1DB954]/45 text-[#1ED760]'
+                      : 'bg-[#242424] border-white/10 text-[#B3B3B3] hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Akış Vurgusu</span>
+                </button>
 
                 {/* View Mode Segmented Control */}
                 <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label="Görünüm modu">
@@ -1168,12 +1613,27 @@ export function LiveStageView({
                       void triggerHaptic('medium');
                       onToggleStageLock(true);
                     }}
-                    title="Sahne Kilidi (Odak Modu)"
+                    title="Sahne Kilidi (Odak Modu · Kısayol: L)"
                     aria-label="Sahne kilidini aç"
                     className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                   </button>
+                )}
+
+                {/* Mobile Bluetooth Pedal & Keyboard Shortcut Legend */}
+                {mobileControlsOpen && (
+                  <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center flex-wrap gap-1.5 text-[11px] text-[#B3B3B3]">
+                    <span className="inline-flex items-center gap-1 text-white font-semibold mr-1">
+                      <Keyboard className="w-3 h-3 text-[#1ED760]" />
+                      Pedal / Klavye:
+                    </span>
+                    {STAGE_SHORTCUT_LEGEND.slice(0, 4).map((sc) => (
+                      <span key={sc.keys} className="px-2 py-0.5 rounded-full bg-[#181818] border border-white/8">
+                        <strong className="font-mono text-[#1ED760]">{sc.keys}</strong> {sc.label}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
@@ -1201,9 +1661,7 @@ export function LiveStageView({
           onTouchStart={handleTeleprompterTouchStart}
           onTouchEnd={handleTeleprompterTouchEnd}
           onScroll={(e) => {
-            const el = e.currentTarget;
-            const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-            setScrollProgress(Math.min(100, Math.round((el.scrollTop / maxScroll) * 100)));
+            syncFlowAndTriggerPauseRef.current(e.currentTarget, false);
           }}
           className={`flex-1 overflow-y-auto px-5 sm:px-8 lg:px-14 py-6 bg-[#0A0A0A] ${
             stageLocked ? 'pt-safe pb-28' : 'pb-32'
@@ -1223,11 +1681,16 @@ export function LiveStageView({
                 Şarkı Yapısı &amp; Sahne Akışı (Davul / Bas Özeti)
               </h2>
               {parsedLines
-                .filter((l) => l.type === 'section' || l.type === 'comment')
+                .filter((l) => l.type === 'section' || l.type === 'comment' || l.type === 'pause')
                 .map((line, i) =>
                   line.type === 'section' ? (
                     <div key={i} className="pt-3 border-t border-white/8">
                       <p className="text-lg font-display font-bold text-[#FFA42B]">{line.text}</p>
+                    </div>
+                  ) : line.type === 'pause' ? (
+                    <div key={i} className="inline-flex items-center gap-2 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl px-3 py-1.5">
+                      <Timer className="w-3.5 h-3.5" />
+                      <span>{line.pauseLabel} · {line.pauseDurationSec} sn</span>
                     </div>
                   ) : (
                     <p key={i} className="text-sm text-[#B3B3B3] pl-3">
@@ -1237,15 +1700,66 @@ export function LiveStageView({
                 )}
             </div>
           ) : (
-            <div className="max-w-3xl space-y-2.5">
+            <div className="max-w-3xl space-y-2">
               {parsedLines.map((line, lineIdx) => {
                 if (line.type === 'empty') {
                   return <div key={lineIdx} className="h-4" aria-hidden="true" />;
                 }
 
+                const setLineRef = (el: HTMLElement | null) => {
+                  if (el) {
+                    lineRefs.current.set(lineIdx, el);
+                  } else {
+                    lineRefs.current.delete(lineIdx);
+                  }
+                };
+
+                const isActiveLine = flowHighlightOn && activeLineIndex === lineIdx;
+                const isPastLine = isScrollingActive && flowHighlightOn && lineIdx < activeLineIndex;
+                const activeWrapClass = isActiveLine
+                  ? 'relative pl-3.5 pr-3 py-1.5 -mx-3.5 rounded-xl bg-[#1DB954]/10 flow-highlight-active'
+                  : isPastLine
+                    ? 'opacity-55 flow-highlight-active'
+                    : 'flow-highlight-active';
+
+                const activeOverlayChrome = isActiveLine ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-full bg-[#1ED760] shadow-[0_0_12px_rgba(30,215,96,0.75)]"
+                      style={{
+                        animation:
+                          isScrollingActive && !activePause
+                            ? `bpm-beat-pulse ${(60 / effectiveBpm).toFixed(3)}s ease-in-out infinite`
+                            : undefined,
+                      }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-3.5 right-3 bottom-0 h-[2px] rounded-full bg-white/10 overflow-hidden"
+                    >
+                      <span
+                        className="block h-full bg-[#1ED760] transition-[width] duration-75"
+                        style={{ width: `${Math.round(activeLineProgress * 100)}%` }}
+                      />
+                    </span>
+                  </>
+                ) : null;
+
                 if (line.type === 'section') {
                   return (
-                    <div key={lineIdx} className="pt-4 pb-1">
+                    <div
+                      key={lineIdx}
+                      ref={setLineRef}
+                      data-active-line={isActiveLine ? 'true' : undefined}
+                      data-testid={isActiveLine ? 'active-flow-line' : undefined}
+                      onClick={() => {
+                        setActiveLineIndex(lineIdx);
+                        setActiveLineProgress(0.2);
+                      }}
+                      className={`pt-4 pb-1 cursor-pointer ${activeWrapClass}`}
+                    >
+                      {activeOverlayChrome}
                       <h3 className={`font-display font-bold tracking-wider uppercase text-[#FFA42B] ${fontClasses.section}`}>
                         {line.text}
                       </h3>
@@ -1257,10 +1771,90 @@ export function LiveStageView({
                   return (
                     <p
                       key={lineIdx}
-                      className="text-xs sm:text-sm font-medium text-[#539DF5] bg-[#539DF5]/10 border border-[#539DF5]/25 rounded-lg px-3 py-1.5 inline-block"
+                      ref={setLineRef}
+                      className={`text-xs sm:text-sm font-medium text-[#539DF5] bg-[#539DF5]/10 border border-[#539DF5]/25 rounded-lg px-3 py-1.5 inline-block ${
+                        isPastLine ? 'opacity-65' : ''
+                      }`}
                     >
                       {line.text}
                     </p>
+                  );
+                }
+
+                if (line.type === 'pause') {
+                  const dur = currentSong
+                    ? getPauseDurationSec(currentSong.id, lineIdx, line.pauseDurationSec ?? 12)
+                    : line.pauseDurationSec ?? 12;
+                  const isRunningThisPause = activePause?.lineIdx === lineIdx;
+                  return (
+                    <div
+                      key={lineIdx}
+                      ref={setLineRef}
+                      data-testid="stage-pause-marker"
+                      data-active-line={isActiveLine ? 'true' : undefined}
+                      className={`my-2 rounded-2xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
+                        isRunningThisPause
+                          ? 'bg-[#1DB954]/18 border-[#1ED760] shadow-[0_0_20px_rgba(29,185,84,0.2)]'
+                          : isActiveLine
+                            ? 'bg-[#181818] border-[#1DB954]/60'
+                            : 'bg-[#181818] border-white/12'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Timer className="w-4 h-4 text-[#1ED760] shrink-0" />
+                        <div className="min-w-0">
+                          <span className="text-xs sm:text-sm font-semibold text-white truncate block">
+                            {line.pauseLabel || 'Solo / Duruş'}
+                          </span>
+                          <span className="text-[11px] text-[#B3B3B3]">
+                            Akış burada durup geri sayar
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center bg-[#121212] border border-white/10 rounded-full overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustPauseDuration(lineIdx, line.pauseDurationSec ?? 12, -2);
+                            }}
+                            aria-label="Duruş süresini 2 saniye azalt"
+                            className="min-h-[34px] px-2 text-[#B3B3B3] hover:text-white"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="px-1.5 text-xs font-mono tabular-nums font-bold text-[#1ED760] whitespace-nowrap">
+                            {dur} sn
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAdjustPauseDuration(lineIdx, line.pauseDurationSec ?? 12, 2);
+                            }}
+                            aria-label="Duruş süresini 2 saniye artır"
+                            className="min-h-[34px] px-2 text-[#B3B3B3] hover:text-white"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startPauseHold(lineIdx, line.pauseLabel || 'Solo / Duruş', dur);
+                          }}
+                          data-testid="trigger-pause-btn"
+                          className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1 bg-[#1DB954] hover:bg-[#1ED760] text-black text-xs font-bold rounded-full whitespace-nowrap"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          Başlat
+                        </button>
+                      </div>
+                    </div>
                   );
                 }
 
@@ -1268,8 +1862,25 @@ export function LiveStageView({
                 if (viewMode === 'lyrics_only') {
                   if (!line.text.trim()) return null;
                   return (
-                    <p key={lineIdx} className={`text-white font-medium tracking-[0.01em] ${fontClasses.lyric}`}>
-                      {line.text}
+                    <p
+                      key={lineIdx}
+                      ref={setLineRef}
+                      data-active-line={isActiveLine ? 'true' : undefined}
+                      data-testid={isActiveLine ? 'active-flow-line' : undefined}
+                      onClick={() => {
+                        setActiveLineIndex(lineIdx);
+                        setActiveLineProgress(0.2);
+                      }}
+                      className={`text-white font-medium tracking-[0.01em] cursor-pointer ${fontClasses.lyric} ${activeWrapClass}`}
+                    >
+                      {activeOverlayChrome}
+                      {line.tokens.map((tok, tokIdx) => (
+                        <FormattedLyricText
+                          key={tokIdx}
+                          segments={tok.segments}
+                          fallbackText={tok.lyric}
+                        />
+                      ))}
                     </p>
                   );
                 }
@@ -1281,7 +1892,18 @@ export function LiveStageView({
 
                 if (isChordOnlyLine) {
                   return (
-                    <div key={lineIdx} className="flex flex-wrap items-center gap-x-5 gap-y-1.5 py-1">
+                    <div
+                      key={lineIdx}
+                      ref={setLineRef}
+                      data-active-line={isActiveLine ? 'true' : undefined}
+                      data-testid={isActiveLine ? 'active-flow-line' : undefined}
+                      onClick={() => {
+                        setActiveLineIndex(lineIdx);
+                        setActiveLineProgress(0.2);
+                      }}
+                      className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 py-1 cursor-pointer ${activeWrapClass}`}
+                    >
+                      {activeOverlayChrome}
                       {line.tokens.map((tok, tokIdx) => (
                         <span
                           key={tokIdx}
@@ -1300,7 +1922,18 @@ export function LiveStageView({
                 // Chords + Lyrics aligned
                 const hasChords = line.tokens.some((t) => Boolean(t.chord));
                 return (
-                  <div key={lineIdx} className="flex flex-wrap items-end gap-y-2">
+                  <div
+                    key={lineIdx}
+                    ref={setLineRef}
+                    data-active-line={isActiveLine ? 'true' : undefined}
+                    data-testid={isActiveLine ? 'active-flow-line' : undefined}
+                    onClick={() => {
+                      setActiveLineIndex(lineIdx);
+                      setActiveLineProgress(0.2);
+                    }}
+                    className={`flex flex-wrap items-end gap-y-2 cursor-pointer ${activeWrapClass}`}
+                  >
+                    {activeOverlayChrome}
                     {line.tokens.map((tok, tokIdx) => (
                       <span key={tokIdx} className="inline-flex flex-col justify-end mr-0.5">
                         {hasChords && (
@@ -1312,7 +1945,16 @@ export function LiveStageView({
                           </span>
                         )}
                         <span className={`text-white font-medium tracking-[0.01em] whitespace-pre-wrap ${fontClasses.lyric}`}>
-                          {tok.lyric || (tok.chord ? '   ' : '')}
+                          {tok.lyric || tok.segments?.length ? (
+                            <FormattedLyricText
+                              segments={tok.segments}
+                              fallbackText={tok.lyric}
+                            />
+                          ) : tok.chord ? (
+                            '   '
+                          ) : (
+                            ''
+                          )}
                         </span>
                       </span>
                     ))}
@@ -1417,6 +2059,79 @@ export function LiveStageView({
           </div>
         </div>
       )}
+      {/* 4-Beat Count-In Visual Stage Overlay */}
+      {countInBeat !== null && (
+        <div
+          role="status"
+          aria-live="assertive"
+          data-testid="count-in-overlay"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-6"
+        >
+          <p className="text-xs font-mono uppercase tracking-[0.2em] text-[#1ED760] mb-3">
+            4'lük Sayım · {effectiveBpm} BPM
+          </p>
+          <div
+            className={`w-36 h-36 rounded-full flex items-center justify-center font-display text-7xl font-extrabold shadow-2xl border-4 transition-transform ${
+              countInBeat === 1
+                ? 'bg-[#FFA42B] text-black border-white/30 scale-105'
+                : 'bg-[#1DB954] text-black border-white/20'
+            }`}
+          >
+            {countInBeat}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCountInBeat(null)}
+            className="mt-6 min-h-[44px] px-5 py-2 text-xs font-semibold bg-[#282828] hover:bg-[#333333] text-white rounded-full border border-white/15"
+          >
+            Sayımı İptal Et
+          </button>
+        </div>
+      )}
+
+      {/* Clockwise Snake Border & 3-2-1 Flash Solo/Pause Countdown Overlay */}
+      {activePause !== null && (
+        <StagePauseOverlay
+          label={activePause.label}
+          totalSec={activePause.totalSec}
+          remainingMs={activePause.remainingMs}
+          onSkip={() => {
+            lastFlashDigitRef.current = null;
+            setActivePause(null);
+            void triggerHaptic('light');
+            if (scrollerRef.current) {
+              scrollerRef.current.scrollTop += 6;
+            }
+          }}
+          onExtend={(extraSec) => {
+            void triggerHaptic('light');
+            setActivePause((curr) =>
+              curr
+                ? {
+                    ...curr,
+                    totalSec: curr.totalSec + extraSec,
+                    remainingMs: curr.remainingMs + extraSec * 1000,
+                  }
+                : null,
+            );
+          }}
+        />
+      )}
+
+      {/* Lazy Quick Song Share Modal */}
+      <Suspense fallback={null}>
+        {shareModalOpen && currentSong && (
+          <ShareModal
+            mode="song"
+            bandName={band.name}
+            song={currentSong}
+            songs={songs}
+            canImport={isLeader && Boolean(onImportSongs)}
+            onImportSongs={onImportSongs || (() => {})}
+            onClose={() => setShareModalOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

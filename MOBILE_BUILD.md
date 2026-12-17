@@ -52,6 +52,14 @@ npm run cap:ios         # Sadece iOS
 4. **Google Play Store (Release AAB):**
    - Android Studio: **Build → Generate Signed Bundle / APK → Android App Bundle** (`.keystore` dosyanızı güvenli yedekleyin).
 
+### Android Studio Kurmadan Otomatik `.apk` İndirme (GitHub Actions)
+
+Repodaki [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml) iş akışı, `main` branch'ine veya PR'lara her push yapıldığında Android `.apk` dosyasını otomatik üretir:
+
+1. GitHub deponuzda **Actions → Android Debug APK** sekmesine gidin (veya manuel tetiklemek için **Run workflow** butonuna basın).
+2. Tamamlanan çalışmanın en altındaki **Artifacts** bölümünden **`grooveon-android-debug-apk`** dosyasını indirin ve ZIP'i açarak `app-debug.apk` dosyasını Android telefonunuza kurun.
+3. WhatsApp davet linklerinin canlı Vercel/web adresinizi kullanması için GitHub **Settings → Secrets and variables → Actions → Variables** altına `VITE_PUBLIC_APP_URL` değişkenini (ör. `https://grooveon-xxxx.vercel.app`) ekleyin.
+
 ---
 
 ## 4. iOS (Xcode / TestFlight / App Store)

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -8,6 +8,7 @@ import {
   MapPin,
   Play,
   Plus,
+  Printer,
   Trash2,
 } from 'lucide-react';
 import type { BandRole, Setlist, SetlistItem, Song } from '../types';
@@ -17,9 +18,16 @@ import {
   formatSetlistTotalDuration,
 } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
-import { SongFormatGuideModal } from './SongFormatGuideModal';
+
+const SongFormatGuideModal = lazy(() =>
+  import('./SongFormatGuideModal').then((m) => ({ default: m.SongFormatGuideModal })),
+);
+const SetlistPrintModal = lazy(() =>
+  import('./SetlistPrintModal').then((m) => ({ default: m.SetlistPrintModal })),
+);
 
 interface SetlistBuilderViewProps {
+  bandName?: string;
   setlists: Setlist[];
   activeSetlistId: string;
   songs: Song[];
@@ -32,6 +40,7 @@ interface SetlistBuilderViewProps {
 }
 
 export function SetlistBuilderView({
+  bandName = 'GrooveOn Sahne',
   setlists,
   activeSetlistId,
   songs,
@@ -50,6 +59,7 @@ export function SetlistBuilderView({
   const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10));
   const [songPickerOpen, setSongPickerOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [printModalOpen, setPrintModalOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const songsById = useMemo(() => {
@@ -446,6 +456,18 @@ export function SetlistBuilderView({
                     <BookOpen className="w-3.5 h-3.5" />
                     Şarkı Ekleme Şablonu &amp; Rehber
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setPrintModalOpen(true);
+                    }}
+                    data-testid="print-setlist-btn"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#1ED760]" />
+                    Sahne Kağıdı / PDF
+                  </button>
                 </div>
                 {isLeader && (
                   <span className="text-xs text-[#6A6A6A]">
@@ -593,27 +615,37 @@ export function SetlistBuilderView({
         </div>
       </div>
 
-      {guideOpen && (
-        <SongFormatGuideModal
-          onClose={() => setGuideOpen(false)}
-          onStartNewWithTemplate={
-            isLeader
-              ? () => {
-                  setGuideOpen(false);
-                  onOpenRepertoire();
-                }
-              : undefined
-          }
-          onPreviewExampleOnStage={
-            isLeader
-              ? () => {
-                  setGuideOpen(false);
-                  onPreviewExampleSong();
-                }
-              : undefined
-          }
-        />
-      )}
+      <Suspense fallback={null}>
+        {guideOpen && (
+          <SongFormatGuideModal
+            onClose={() => setGuideOpen(false)}
+            onStartNewWithTemplate={
+              isLeader
+                ? () => {
+                    setGuideOpen(false);
+                    onOpenRepertoire();
+                  }
+                : undefined
+            }
+            onPreviewExampleOnStage={
+              isLeader
+                ? () => {
+                    setGuideOpen(false);
+                    onPreviewExampleSong();
+                  }
+                : undefined
+            }
+          />
+        )}
+        {printModalOpen && currentSetlist && (
+          <SetlistPrintModal
+            bandName={bandName}
+            setlist={currentSetlist}
+            songsById={songsById}
+            onClose={() => setPrintModalOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
