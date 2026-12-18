@@ -280,14 +280,17 @@ export function SongFormatGuideModal({
                       );
                     }
 
+                    const hasChords = line.tokens.some((t) => Boolean(t.chord));
                     return (
                       <div key={i} className="flex flex-wrap items-end leading-snug">
                         {line.tokens.map((tok, ti) => (
-                          <span key={ti} className="inline-flex flex-col mr-0.5">
-                            <span className="text-[11px] font-mono font-bold text-[#1ED760] min-h-[1em] pr-1.5">
-                              {tok.chord ?? '\u00A0'}
-                            </span>
-                            <span className="text-sm text-white whitespace-pre-wrap">
+                          <span key={ti} className="inline-flex flex-col">
+                            {hasChords && (
+                              <span className="text-[11px] font-mono font-bold text-[#1ED760] leading-tight min-h-[1em] pr-1.5">
+                                {tok.chord ?? '\u00A0'}
+                              </span>
+                            )}
+                            <span className="text-sm text-white leading-snug whitespace-pre-wrap">
                               {tok.lyric || tok.segments?.length ? (
                                 <FormattedLyricText segments={tok.segments} fallbackText={tok.lyric} />
                               ) : (

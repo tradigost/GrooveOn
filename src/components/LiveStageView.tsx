@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Coffee,
   Eye,
   FastForward,
@@ -13,6 +14,7 @@ import {
   Minus,
   Music2,
   Pause,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -39,11 +41,15 @@ import {
   type LiveStageState,
   type Setlist,
   type Song,
+  type SongScrollMode,
   type StageViewMode,
 } from '../types';
 import {
   calculateTapBpm,
+  computeDurationScrollVelocityPxPerSec,
   computeScrollVelocityPxPerSec,
+  computeTotalPauseSeconds,
+  extractSongFlowMeta,
   formatDuration,
   formatScrollSpeed,
   parseChordPro,
@@ -60,6 +66,9 @@ import { StagePauseOverlay } from './StagePauseOverlay';
 
 const ShareModal = lazy(() =>
   import('./ShareModal').then((m) => ({ default: m.ShareModal })),
+);
+const SongEditorModal = lazy(() =>
+  import('./SongEditorModal').then((m) => ({ default: m.SongEditorModal })),
 );
 
 const SONG_TRANSPOSE_STORAGE_KEY = 'grooveon_song_transposes_v1';
@@ -111,11 +120,14 @@ interface LiveStageViewProps {
   onOpenSetlists: () => void;
 }
 
-const FONT_SCALE_CLASSES: Record<FontScale, { lyric: string; chord: string; section: string }> = {
-  sm: { lyric: 'text-base leading-8', chord: 'text-xs', section: 'text-xs' },
-  md: { lyric: 'text-lg leading-9', chord: 'text-sm', section: 'text-xs' },
-  lg: { lyric: 'text-2xl leading-[2.6rem]', chord: 'text-base', section: 'text-sm' },
-  xl: { lyric: 'text-3xl leading-[3.2rem]', chord: 'text-lg', section: 'text-base' },
+const FONT_SCALE_CLASSES: Record<
+  FontScale,
+  { lyric: string; chordLyric: string; chord: string; section: string }
+> = {
+  sm: { lyric: 'text-base leading-8', chordLyric: 'text-base leading-snug', chord: 'text-xs', section: 'text-xs' },
+  md: { lyric: 'text-lg leading-9', chordLyric: 'text-lg leading-snug', chord: 'text-sm', section: 'text-xs' },
+  lg: { lyric: 'text-2xl leading-[2.6rem]', chordLyric: 'text-2xl leading-snug', chord: 'text-base', section: 'text-sm' },
+  xl: { lyric: 'text-3xl leading-[3.2rem]', chordLyric: 'text-3xl leading-snug', chord: 'text-lg', section: 'text-base' },
 };
 
 export function LiveStageView({
@@ -152,6 +164,11 @@ export function LiveStageView({
     songsById[band.liveState.currentSongId] ||
     (songOnlyItems[0] ? songsById[songOnlyItems[0].songId] : songs[0]);
 
+  const songFlowMeta = useMemo(
+    () => extractSongFlowMeta(currentSong?.content || ''),
+    [currentSong?.content],
+  );
+
   const currentSetlistIdx = useMemo(() => {
     if (!currentSong) return -1;
     return setlistItems.findIndex((item) => item.type === 'song' && item.songId === currentSong.id);
@@ -179,7 +196,12 @@ export function LiveStageView({
   const [fontScale, setFontScale] = useState<FontScale>('md');
   const [viewMode, setViewMode] = useState<StageViewMode>('chords_lyrics');
   const [localScrolling, setLocalScrolling] = useState(false);
-  const [localSpeed, setLocalSpeed] = useState(band.liveState.scrollSpeed || 1.0);
+  const [scrollMode, setScrollMode] = useState<SongScrollMode>(() => songFlowMeta.scrollMode);
+  const [localSpeed, setLocalSpeed] = useState(
+    () =>
+      songFlowMeta.scrollSpeed ??
+      (songFlowMeta.scrollMode === 'duration' ? 1.0 : band.liveState.scrollSpeed || 1.0),
+  );
   const [followLeaderScroll, setFollowLeaderScroll] = useState(true);
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [metronomeSoundOn, setMetronomeSoundOn] = useState(false);
@@ -208,6 +230,7 @@ export function LiveStageView({
     remainingMs: number;
   } | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [editingCurrentSong, setEditingCurrentSong] = useState(false);
 
   const presence = useMemo(
     () => summarizeBandPresence(members, presenceNowMs),
@@ -224,7 +247,15 @@ export function LiveStageView({
   if (!audioEngineRef.current) {
     audioEngineRef.current = new MetronomeAudioEngine();
   }
-  const lastSongIdRef = useRef<string>('');
+  const lastSongIdRef = useRef<string>(currentSong?.id || '');
+  const lastFlowMetaRef = useRef<{ mode: SongScrollMode; speed: number | null }>({
+    mode: songFlowMeta.scrollMode,
+    speed: songFlowMeta.scrollSpeed,
+  });
+  const currentSongRef = useRef<Song | undefined>(currentSong);
+  currentSongRef.current = currentSong;
+  const pauseDurationOverridesRef = useRef(pauseDurationOverrides);
+  pauseDurationOverridesRef.current = pauseDurationOverrides;
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const triggeredPauseLinesRef = useRef<Set<number>>(new Set());
   const lastFlashDigitRef = useRef<number | null>(null);
@@ -331,24 +362,57 @@ export function LiveStageView({
     }
   };
 
-  // Reset scroll position, count-in, pause holds & load saved transpose when active song changes
+  // Reset scroll position, count-in, pause holds & load saved transpose/flow meta on active song change
   useEffect(() => {
-    if (currentSong && currentSong.id !== lastSongIdRef.current) {
+    if (!currentSong) return;
+    if (currentSong.id !== lastSongIdRef.current) {
       lastSongIdRef.current = currentSong.id;
+      lastFlowMetaRef.current = {
+        mode: songFlowMeta.scrollMode,
+        speed: songFlowMeta.scrollSpeed,
+      };
       setOverrideBpm(null);
       setCountInBeat(null);
       setActivePause(null);
       lastFlashDigitRef.current = null;
       triggeredPauseLinesRef.current.clear();
       setTranspose(loadSavedTranspose(currentSong.id));
+      setScrollMode(songFlowMeta.scrollMode);
+      setLocalSpeed(
+        songFlowMeta.scrollSpeed ??
+          (songFlowMeta.scrollMode === 'duration' ? 1.0 : band.liveState.scrollSpeed || 1.0),
+      );
       setScrollProgress(0);
       setActiveLineIndex(firstHighlightableLineIdx);
       setActiveLineProgress(0);
       if (scrollerRef.current) {
         scrollerRef.current.scrollTop = 0;
       }
+      return;
     }
-  }, [currentSong?.id, firstHighlightableLineIdx]);
+
+    if (
+      lastFlowMetaRef.current.mode !== songFlowMeta.scrollMode ||
+      lastFlowMetaRef.current.speed !== songFlowMeta.scrollSpeed
+    ) {
+      lastFlowMetaRef.current = {
+        mode: songFlowMeta.scrollMode,
+        speed: songFlowMeta.scrollSpeed,
+      };
+      setScrollMode(songFlowMeta.scrollMode);
+      if (songFlowMeta.scrollSpeed !== null) {
+        setLocalSpeed(songFlowMeta.scrollSpeed);
+      } else if (songFlowMeta.scrollMode === 'duration') {
+        setLocalSpeed(1.0);
+      }
+    }
+  }, [
+    currentSong?.id,
+    firstHighlightableLineIdx,
+    songFlowMeta.scrollMode,
+    songFlowMeta.scrollSpeed,
+    band.liveState.scrollSpeed,
+  ]);
 
   // Ensure initial active highlight line stays valid on line mode switches
   useEffect(() => {
@@ -364,14 +428,12 @@ export function LiveStageView({
     }
   }, [band.liveState.scrollSpeed, followLeaderScroll, isLeader]);
 
-  // Auto-scroll loop via requestAnimationFrame (pauses cleanly while solo pause hold is active)
+  // Auto-scroll loop via requestAnimationFrame (supports BPM fixed rate or song total duration auto-fit)
   useEffect(() => {
     if (!isScrollingActive || activePause !== null) return;
     let rafId = 0;
     let lastTime = performance.now();
     let carry = 0;
-
-    const pxPerSec = computeScrollVelocityPxPerSec(effectiveBpm, effectiveSpeed);
 
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - lastTime) / 1000);
@@ -379,6 +441,21 @@ export function LiveStageView({
 
       const el = scrollerRef.current;
       if (el) {
+        const song = currentSongRef.current;
+        const pxPerSec =
+          scrollMode === 'duration' && song
+            ? computeDurationScrollVelocityPxPerSec({
+                scrollablePx: Math.max(0, el.scrollHeight - el.clientHeight),
+                durationSec: song.durationSec,
+                totalPauseSec: computeTotalPauseSeconds(
+                  parsedLinesRef.current,
+                  pauseDurationOverridesRef.current,
+                  song.id,
+                ),
+                speedMultiplier: effectiveSpeed,
+              })
+            : computeScrollVelocityPxPerSec(effectiveBpm, effectiveSpeed);
+
         carry += pxPerSec * dt;
         const wholePx = Math.floor(carry);
         if (wholePx >= 1) {
@@ -392,7 +469,7 @@ export function LiveStageView({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [isScrollingActive, activePause !== null, effectiveBpm, effectiveSpeed]);
+  }, [isScrollingActive, activePause !== null, effectiveBpm, effectiveSpeed, scrollMode, currentSong?.durationSec, currentSong?.id]);
 
   // Live 60fps solo/pause countdown loop + 3-2-1 flash haptic & audio cues
   useEffect(() => {
@@ -688,11 +765,32 @@ export function LiveStageView({
     void triggerHaptic('light');
     const nextSpeed = stepScrollSpeed(effectiveSpeed, direction);
     setLocalSpeed(nextSpeed);
+    if (!isLeader && followLeaderScroll) {
+      setFollowLeaderScroll(false);
+    }
     if (isLeader) {
       onUpdateLiveState({
         ...band.liveState,
         scrollSpeed: nextSpeed,
       });
+    }
+  }
+
+  function handleToggleDurationSync() {
+    void triggerHaptic('light');
+    const nextMode: SongScrollMode = scrollMode === 'duration' ? 'manual' : 'duration';
+    setScrollMode(nextMode);
+    if (nextMode === 'duration' && effectiveSpeed !== 1.0) {
+      setLocalSpeed(1.0);
+      if (!isLeader && followLeaderScroll) {
+        setFollowLeaderScroll(false);
+      }
+      if (isLeader) {
+        onUpdateLiveState({
+          ...band.liveState,
+          scrollSpeed: 1.0,
+        });
+      }
     }
   }
 
@@ -1248,6 +1346,18 @@ export function LiveStageView({
                     <span className="font-mono tabular-nums text-white">{effectiveBpm} BPM</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">{formatDuration(currentSong.durationSec)}</span>
+                    {scrollMode === 'duration' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          data-testid="duration-sync-badge"
+                          className="inline-flex items-center gap-1 font-mono text-[#1ED760] font-semibold"
+                        >
+                          <Clock className="w-3 h-3" />
+                          Süreye Göre
+                        </span>
+                      </>
+                    )}
                     {currentSong.capo > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -1277,6 +1387,23 @@ export function LiveStageView({
                   <div className="flex-1 sm:flex-none bg-[#121212] border border-white/8 rounded-xl px-3.5 py-2 text-xs text-[#B3B3B3]">
                     Setlist son parçası
                   </div>
+                )}
+
+                {/* Quick Edit Current Song */}
+                {isLeader && onSaveSong && currentSong && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setEditingCurrentSong(true);
+                    }}
+                    data-testid="stage-edit-song-btn"
+                    aria-label="Aktif şarkıyı düzenle"
+                    title="Şarkıyı düzenle (Süre, Hız, Söz)"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-[#B3B3B3] hover:text-white transition-colors shrink-0"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
                 )}
 
                 {/* Quick Share Current Song */}
@@ -1374,6 +1501,25 @@ export function LiveStageView({
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {/* Duration-Sync Toggle Pill */}
+                {currentSong && (
+                  <button
+                    type="button"
+                    onClick={handleToggleDurationSync}
+                    aria-pressed={scrollMode === 'duration'}
+                    data-testid="duration-sync-toggle"
+                    title="Şarkının toplam süresine göre akış hızını otomatik ayarla"
+                    className={`inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                      scrollMode === 'duration'
+                        ? 'bg-[#1DB954]/15 border-[#1DB954]/45 text-[#1ED760]'
+                        : 'bg-[#242424] border-white/10 text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Süre</span>
+                  </button>
+                )}
 
                 {/* Always-Visible Transpose Control (-11..+11) */}
                 <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
@@ -1621,7 +1767,23 @@ export function LiveStageView({
                   </button>
                 )}
 
-                {/* Mobile Bluetooth Pedal & Keyboard Shortcut Legend */}
+                {/* Mobile Follower Sync Toggle + Bluetooth Pedal & Keyboard Shortcut Legend */}
+                {!isLeader && mobileControlsOpen && (
+                  <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center justify-between gap-2 text-[11px] text-[#B3B3B3]">
+                    <span>Hız &amp; Akış Modu: {followLeaderScroll ? 'Lideri Takip Et' : 'Serbest Hız'}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void triggerHaptic('light');
+                        setFollowLeaderScroll((v) => !v);
+                      }}
+                      className="min-h-[32px] px-3 py-1 rounded-full bg-[#242424] border border-white/10 text-[#1ED760] font-semibold"
+                    >
+                      {followLeaderScroll ? 'Serbeste Geç' : 'Lideri Takip Et'}
+                    </button>
+                  </div>
+                )}
+
                 {mobileControlsOpen && (
                   <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center flex-wrap gap-1.5 text-[11px] text-[#B3B3B3]">
                     <span className="inline-flex items-center gap-1 text-white font-semibold mr-1">
@@ -1700,7 +1862,7 @@ export function LiveStageView({
                 )}
             </div>
           ) : (
-            <div className="max-w-3xl space-y-2">
+            <div className="max-w-3xl space-y-3">
               {parsedLines.map((line, lineIdx) => {
                 if (line.type === 'empty') {
                   return <div key={lineIdx} className="h-4" aria-hidden="true" />;
@@ -1925,26 +2087,27 @@ export function LiveStageView({
                   <div
                     key={lineIdx}
                     ref={setLineRef}
+                    data-stage-line="lyric"
                     data-active-line={isActiveLine ? 'true' : undefined}
                     data-testid={isActiveLine ? 'active-flow-line' : undefined}
                     onClick={() => {
                       setActiveLineIndex(lineIdx);
                       setActiveLineProgress(0.2);
                     }}
-                    className={`flex flex-wrap items-end gap-y-2 cursor-pointer ${activeWrapClass}`}
+                    className={`flex flex-wrap items-end gap-y-1.5 leading-snug cursor-pointer ${activeWrapClass}`}
                   >
                     {activeOverlayChrome}
                     {line.tokens.map((tok, tokIdx) => (
-                      <span key={tokIdx} className="inline-flex flex-col justify-end mr-0.5">
+                      <span key={tokIdx} className="inline-flex flex-col justify-end">
                         {hasChords && (
                           <span
-                            data-testid="chord-symbol"
-                            className={`font-mono font-bold text-[#1ED760] leading-tight min-h-[1.25em] pr-2 select-none ${fontClasses.chord}`}
+                            data-testid={tok.chord ? 'chord-symbol' : undefined}
+                            className={`font-mono font-bold text-[#1ED760] leading-tight min-h-[1.2em] pr-2 select-none ${fontClasses.chord}`}
                           >
                             {tok.chord ?? '\u00A0'}
                           </span>
                         )}
-                        <span className={`text-white font-medium tracking-[0.01em] whitespace-pre-wrap ${fontClasses.lyric}`}>
+                        <span className={`text-white font-medium tracking-[0.01em] whitespace-pre-wrap ${hasChords ? fontClasses.chordLyric : fontClasses.lyric}`}>
                           {tok.lyric || tok.segments?.length ? (
                             <FormattedLyricText
                               segments={tok.segments}
@@ -2118,7 +2281,7 @@ export function LiveStageView({
         />
       )}
 
-      {/* Lazy Quick Song Share Modal */}
+      {/* Lazy Quick Song Share & Song Edit Modals */}
       <Suspense fallback={null}>
         {shareModalOpen && currentSong && (
           <ShareModal
@@ -2129,6 +2292,17 @@ export function LiveStageView({
             canImport={isLeader && Boolean(onImportSongs)}
             onImportSongs={onImportSongs || (() => {})}
             onClose={() => setShareModalOpen(false)}
+          />
+        )}
+        {editingCurrentSong && currentSong && onSaveSong && (
+          <SongEditorModal
+            key={currentSong.id}
+            song={currentSong}
+            onSave={(saved, isNew) => {
+              onSaveSong(saved, isNew);
+              setEditingCurrentSong(false);
+            }}
+            onClose={() => setEditingCurrentSong(false)}
           />
         )}
       </Suspense>

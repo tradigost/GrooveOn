@@ -353,6 +353,7 @@ export function RepertoireView({
       <Suspense fallback={null}>
         {editingSong !== undefined && (
           <SongEditorModal
+            key={editingSong ? editingSong.id : 'new-song'}
             song={editingSong}
             onSave={(saved, isNew) => {
               onSaveSong(saved, isNew);

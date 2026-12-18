@@ -95,7 +95,7 @@ export const CHORDPRO_FORMAT_RULES: FormatRuleItem[] = [
   {
     syntax: '[Dm]Üsküdar\'a gider [Gm]iken',
     title: 'Söz Üstü Akor',
-    description: 'Akoru değişeceği kelimenin hemen önüne yaz; sahnede tam üstüne hizalanır ve canlı transpoze edilir.',
+    description: 'Akoru kelimenin önüne [Dm]şeklinde yazabilir ya da üst satıra (Am   F) yapıştırabilirsin; sahnede tek satırda hizalanır ve canlı transpoze edilir.',
   },
   {
     syntax: '[Dm]  [Gm]  [A7]  [Dm]',

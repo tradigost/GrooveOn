@@ -435,14 +435,25 @@ export default function App() {
     }
   }
 
-  function handleSaveSong(song: Song, isNew: boolean) {
+  async function handleSaveSong(song: Song, isNew: boolean) {
     if (isCloudMode && cloudBand) {
-      void saveCloudSong(cloudBand.id, song, isNew);
-    } else {
-      setDemoSongs((prev) =>
-        isNew ? [song, ...prev] : prev.map((s) => (s.id === song.id ? song : s)),
-      );
+      try {
+        await saveCloudSong(cloudBand.id, song, isNew);
+        showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
+      } catch (err) {
+        const formatted = formatFirestoreJoinError(err);
+        showToast(
+          formatted.includes('Gruba katılırken')
+            ? 'Şarkı buluta kaydedilemedi. Lütfen internet bağlantınızı ve alan sınırlarını kontrol edin.'
+            : formatted,
+        );
+      }
+      return;
     }
+
+    setDemoSongs((prev) =>
+      isNew ? [song, ...prev] : prev.map((s) => (s.id === song.id ? song : s)),
+    );
     showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
   }
 

@@ -4,6 +4,8 @@ export type CueType = 'none' | 'info' | 'warning' | 'urgent';
 
 export type StageViewMode = 'chords_lyrics' | 'lyrics_only' | 'structure';
 
+export type SongScrollMode = 'manual' | 'duration';
+
 export type FontScale = 'sm' | 'md' | 'lg' | 'xl';
 
 export type NavTab = 'stage' | 'setlists' | 'repertoire' | 'band';

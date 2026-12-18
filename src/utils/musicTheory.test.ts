@@ -6,6 +6,14 @@ import {
   transposeChordProContent,
   parseChordPro,
   parsePauseDirective,
+  isChordToken,
+  extractChordLinePlacements,
+  hasChordsAboveLyricLines,
+  convertChordsAboveToChordPro,
+  extractSongFlowMeta,
+  embedSongFlowMeta,
+  computeTotalPauseSeconds,
+  computeDurationScrollVelocityPxPerSec,
   formatDuration,
   formatSetlistTotalDuration,
   calculateSetlistStats,
@@ -201,3 +209,115 @@ test('parseChordPro parses styled bold/color text, pause directives, and transpo
   assert.ok(transposed.includes('{pause:16 | Gitar Solosu}'));
   assert.ok(transposed.includes('{sarı:Sadece} [Bm]**[A]Vurgu** {kırmızı:**Dur!**}'));
 });
+
+test('parseChordPro pairs chords-above-lyrics into unified lines and rejects Turkish lyric false positives', () => {
+  assert.equal(isChordToken('Am'), true);
+  assert.equal(isChordToken('F#m7b5'), true);
+  assert.equal(isChordToken('Cadd9/E'), true);
+  assert.equal(isChordToken('Emek'), false);
+  assert.equal(isChordToken('Camdan'), false);
+  assert.equal(isChordToken('am'), false);
+
+  assert.equal(extractChordLinePlacements('Emek verdim bugüne kadar'), null);
+  assert.equal(extractChordLinePlacements('Am    F   C/G   G')?.chords.length, 4);
+
+  const stackedSong = `[Nakarat]
+Am           F
+Gece boyunca {sarı:**devam**} eden ritim
+[C]           [G]
+Her zaman yanımızda
+
+[Solo]
+Am  F  C  G`;
+
+  assert.equal(hasChordsAboveLyricLines(stackedSong), true);
+  const parsed = parseChordPro(stackedSong, 2);
+
+  // [Nakarat] + 1 merged unbracketed line + 1 merged bracketed line + empty + [Solo] + 1 chord-only bar
+  assert.equal(parsed[0].type, 'section');
+  assert.equal(parsed[1].type, 'lyric');
+  assert.equal(parsed[1].tokens[0].chord, 'Bm');
+  assert.equal(parsed[1].tokens[0].lyric, 'Gece boyunca ');
+  assert.equal(parsed[1].tokens[1].chord, 'G');
+  assert.equal(parsed[1].tokens[1].segments?.[0].color, 'yellow');
+  assert.equal(parsed[1].tokens[1].segments?.[0].bold, true);
+  assert.equal(parsed[1].tokens[1].segments?.[0].text, 'devam');
+
+  // Bracketed chord-only line over plain lyric line merges into ONE line
+  assert.equal(parsed[2].type, 'lyric');
+  assert.equal(parsed[2].tokens[0].chord, 'D');
+  assert.equal(parsed[2].tokens[1].chord, 'A');
+  assert.ok(parsed[2].text.includes('Her zaman yanımızda'));
+
+  // Standalone chord progression line stays standalone bar
+  const soloLine = parsed[5];
+  assert.equal(soloLine.type, 'lyric');
+  assert.deepEqual(
+    soloLine.tokens.map((t) => t.chord),
+    ['Bm', 'G', 'D', 'A'],
+  );
+
+  // Permanent transposition works on unbracketed chord lines too
+  const transposedRaw = transposeChordProContent('Am            F\nGece boyunca devam eden', 2);
+  assert.ok(transposedRaw.startsWith('Bm            G\nGece boyunca devam eden'));
+
+  // Convert helper merges chord-above-lyric pairs to inline [Chord]Lyric
+  const converted = convertChordsAboveToChordPro('Am       F\nMerhaba dünya');
+  assert.equal(converted, '[Am]Merhaba d[F]ünya');
+});
+
+test('flow metadata embed/extract, duration scroll velocity, and Turkish duration formats work accurately', () => {
+  const embedded = embedSongFlowMeta('[Kıta 1]\n[Am]Merhaba', {
+    scrollMode: 'duration',
+    scrollSpeed: 0.35,
+  });
+  assert.ok(embedded.startsWith('{flow:duration}\n{speed:0.35}\n'));
+
+  const extracted = extractSongFlowMeta(embedded);
+  assert.equal(extracted.scrollMode, 'duration');
+  assert.equal(extracted.scrollSpeed, 0.35);
+  assert.equal(extracted.cleanContent, '[Kıta 1]\n[Am]Merhaba');
+
+  // Flow metadata directives do not show up as stage lines
+  const parsedWithMeta = parseChordPro(embedded, 0);
+  assert.equal(parsedWithMeta.length, 2);
+  assert.equal(parsedWithMeta[0].type, 'section');
+  assert.equal(parsedWithMeta[1].type, 'lyric');
+
+  // Total pause sum and duration-based scroll velocity math
+  const withPause = parseChordPro('[Solo]\n{pause:20 | Solo}\n[Am]Son', 0);
+  assert.equal(computeTotalPauseSeconds(withPause), 20);
+  assert.equal(computeTotalPauseSeconds(withPause, { 's1:1': 32 }, 's1'), 32);
+
+  // 1200 px over 120s with 20s pause => 100s net scroll => 12 px/sec
+  assert.equal(
+    computeDurationScrollVelocityPxPerSec({
+      scrollablePx: 1200,
+      durationSec: 120,
+      totalPauseSec: 20,
+      speedMultiplier: 1.0,
+    }),
+    12,
+  );
+  assert.equal(
+    computeDurationScrollVelocityPxPerSec({
+      scrollablePx: 1200,
+      durationSec: 120,
+      totalPauseSec: 20,
+      speedMultiplier: 0.5,
+    }),
+    6,
+  );
+  assert.equal(
+    computeDurationScrollVelocityPxPerSec({
+      scrollablePx: 0,
+      durationSec: 120,
+    }),
+    0,
+  );
+
+  assert.equal(parseDurationInput('3.45'), 225);
+  assert.equal(parseDurationInput('3 dk 45 sn'), 225);
+  assert.equal(parseDurationInput('4 dk'), 240);
+});
+

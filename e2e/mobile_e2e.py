@@ -202,7 +202,64 @@ def run_suite() -> None:
             page.wait_for_timeout(200)
             assert page.locator('[data-testid="repertoire-song-row"]').count() == initial_rows + 1
 
-            # Test Lazy Setlists Tab + Break + Printable PDF Stage Sheet Modal
+            # Test chords-over-lyrics pairing + post-add editing of BPM, 0.35x speed & duration sync
+            page.locator('[data-testid="add-song-btn"]').click()
+            page.wait_for_selector('#song-title-input', timeout=10000)
+            page.locator('#song-title-input').fill("Üst Akor E2E Test")
+            page.locator('#song-artist-input').fill("Test Grup")
+            page.locator('#song-content-textarea').fill(
+                "[Nakarat]\nAm          F\nGece boyunca devam eden ritim"
+            )
+            assert page.locator('[data-testid="editor-merge-chords-btn"]').is_visible()
+            page.get_by_role("button", name="Repertuara Ekle").click()
+            page.wait_for_timeout(200)
+            assert page.locator('[data-testid="repertoire-song-row"]').count() == initial_rows + 2
+
+            # Edit newly added song: adjust BPM, set 4:00 total duration, enable duration sync, set 0.35x speed
+            page.locator('button[aria-label="Üst Akor E2E Test parçasını düzenle"]').click()
+            page.wait_for_selector('[data-testid="editor-scroll-mode-duration"]', timeout=10000)
+            prev_bpm = int(page.locator('#song-bpm-input').input_value())
+            page.locator('[data-testid="editor-bpm-up"]').click()
+            assert int(page.locator('#song-bpm-input').input_value()) == prev_bpm + 1
+            page.locator('#song-duration-input').fill("4:00")
+            page.locator('[data-testid="editor-scroll-mode-duration"]').click()
+            for _ in range(4):  # 1.0x -> 0.8x -> 0.6x -> 0.4x -> 0.35x
+                page.locator('[data-testid="editor-speed-down"]').click()
+            assert page.locator('[data-testid="editor-speed-value"]').inner_text() == "0.35x"
+            page.get_by_role("button", name="Değişiklikleri Kaydet").click()
+            page.wait_for_timeout(200)
+
+            # Re-open editor to confirm speed & duration mode persisted cleanly
+            page.locator('button[aria-label="Üst Akor E2E Test parçasını düzenle"]').click()
+            page.wait_for_selector('[data-testid="editor-speed-value"]', timeout=10000)
+            assert page.locator('#song-duration-input').input_value() == "4:00"
+            assert page.locator('[data-testid="editor-speed-value"]').inner_text() == "0.35x"
+            assert page.locator('[data-testid="editor-scroll-mode-duration"]').get_attribute("aria-pressed") == "true"
+            page.locator('button[aria-label="Düzenleyiciyi kapat"]').click()
+            page.wait_for_timeout(150)
+
+            # Open newly edited song on stage & verify chord-lyric single line + duration sync + speed
+            page.locator('button[aria-label="Üst Akor E2E Test parçasını sahnede şimdi çal"]').click()
+            page.wait_for_selector('[data-testid="live-stage-view"]', timeout=10000)
+            assert "Üst Akor E2E Test" in page.locator('[data-testid="current-song-title"]').inner_text()
+            assert page.locator('[data-testid="duration-sync-badge"]').is_visible()
+            assert page.locator('[data-testid="duration-sync-toggle"]').get_attribute("aria-pressed") == "true"
+            assert page.locator('[data-testid="scroll-speed-value"]').inner_text() == "0.35x"
+
+            lyric_rows = page.locator('[data-testid="teleprompter-canvas"] [data-stage-line="lyric"]')
+            assert lyric_rows.count() == 1, f"Expected 1 unified chord+lyric row, got {lyric_rows.count()}"
+            paired_row = lyric_rows.first
+            paired_chords = paired_row.locator('[data-testid="chord-symbol"]').all_inner_texts()
+            assert paired_chords == ["Am", "F"], f"Expected ['Am', 'F'] paired on same row, got {paired_chords}"
+            paired_text = paired_row.inner_text()
+            assert "Gece boyunca" in paired_text and "devam eden ritim" in paired_text, f"Missing lyric text in row: {paired_text}"
+
+            page.locator('[data-testid="stage-edit-song-btn"]').click()
+            page.wait_for_selector('#song-title-input', timeout=10000)
+            page.locator('button[aria-label="Düzenleyiciyi kapat"]').click()
+            page.wait_for_timeout(150)
+
+            # Return to Setlists test via bottom nav
             bottom_nav.get_by_text("Setlistler").click()
             page.wait_for_selector('[data-testid="setlist-view"]', timeout=10000)
             assert page.evaluate("document.documentElement.scrollWidth") <= 390, "Portrait setlist overflow"

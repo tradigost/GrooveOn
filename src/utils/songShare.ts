@@ -1,6 +1,6 @@
 import { DEFAULT_PUBLIC_APP_URL } from '../theme/tokens';
 import type { Song } from '../types';
-import { formatDuration } from './musicTheory';
+import { extractChordLinePlacements, formatDuration } from './musicTheory';
 
 export const MAX_SHARE_URL_ENCODED_LEN = 6000;
 
@@ -313,7 +313,14 @@ export function parseImportedTextOrJson(input: string): ImportedSongBundle | nul
   const lines = trimmed.split(/\r?\n/);
   const firstPlain = lines.find((line) => {
     const t = line.trim();
-    return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('[') && !t.startsWith('{');
+    return (
+      t &&
+      !t.startsWith('#') &&
+      !t.startsWith('>') &&
+      !t.startsWith('[') &&
+      !t.startsWith('{') &&
+      !extractChordLinePlacements(line)
+    );
   });
   const candidateTitle = firstPlain
     ? firstPlain.replace(/\*\*|\{[^:]+:|\}/g, '').trim().slice(0, 60)

@@ -1,12 +1,20 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Bold, BookOpen, Minus, Palette, Plus, Sparkles, Timer, X } from 'lucide-react';
-import { MUSICAL_KEYS, SONG_CATEGORIES, type Song, type StageTextColor } from '../types';
+import { Bold, BookOpen, Clock, Minus, Palette, Plus, Sparkles, Timer, Wand2, X } from 'lucide-react';
+import { MUSICAL_KEYS, SONG_CATEGORIES, type Song, type SongScrollMode, type StageTextColor } from '../types';
 import {
   calculateTapBpm,
+  computeScrollVelocityPxPerSec,
+  computeTotalPauseSeconds,
+  convertChordsAboveToChordPro,
+  embedSongFlowMeta,
+  extractSongFlowMeta,
   formatDuration,
+  formatScrollSpeed,
+  hasChordsAboveLyricLines,
   parseChordPro,
   parseDurationInput,
   STAGE_TEXT_COLORS,
+  stepScrollSpeed,
   transposeChordProContent,
   transposeKey,
 } from '../utils/musicTheory';
@@ -47,6 +55,11 @@ const QUICK_EDITOR_COLORS: StageTextColor[] = [
 
 export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps) {
   const isNew = !song;
+  const initialFlowMeta = useMemo(
+    () => extractSongFlowMeta(song?.content ?? BLANK_SONG_TEMPLATE),
+    [song?.content],
+  );
+
   const [title, setTitle] = useState(song?.title ?? '');
   const [artist, setArtist] = useState(song?.artist ?? '');
   const [key, setKey] = useState(song?.key ?? 'Am');
@@ -55,7 +68,9 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
   const [capo, setCapo] = useState(String(song?.capo ?? 0));
   const [category, setCategory] = useState(song?.category ?? SONG_CATEGORIES[0]);
   const [stageNotes, setStageNotes] = useState(song?.stageNotes ?? '');
-  const [content, setContent] = useState(song?.content ?? BLANK_SONG_TEMPLATE);
+  const [content, setContent] = useState(initialFlowMeta.cleanContent);
+  const [scrollMode, setScrollMode] = useState<SongScrollMode>(initialFlowMeta.scrollMode);
+  const [scrollSpeed, setScrollSpeed] = useState<number>(initialFlowMeta.scrollSpeed ?? 1.0);
   const [showSyntaxHelp, setShowSyntaxHelp] = useState(false);
   const [error, setError] = useState('');
   const [tapTimestamps, setTapTimestamps] = useState<number[]>([]);
@@ -67,9 +82,13 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const previewLines = useMemo(() => parseChordPro(content, 0), [content]);
+  const parsedDurationSec = useMemo(() => parseDurationInput(durationText), [durationText]);
+  const totalPauseSec = useMemo(() => computeTotalPauseSeconds(previewLines), [previewLines]);
+  const hasChordsAbove = useMemo(() => hasChordsAboveLyricLines(content), [content]);
 
   function handleLoadPublicDomainExample() {
     void triggerHaptic('light');
+    const exMeta = extractSongFlowMeta(PUBLIC_DOMAIN_EXAMPLE_SONG.content);
     setTitle("Üsküdar'a Gider İken (Kâtibim)");
     setArtist(PUBLIC_DOMAIN_EXAMPLE_SONG.artist);
     setKey(PUBLIC_DOMAIN_EXAMPLE_SONG.key);
@@ -78,7 +97,9 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     setCapo(String(PUBLIC_DOMAIN_EXAMPLE_SONG.capo));
     setCategory(PUBLIC_DOMAIN_EXAMPLE_SONG.category);
     setStageNotes(PUBLIC_DOMAIN_EXAMPLE_SONG.stageNotes);
-    setContent(PUBLIC_DOMAIN_EXAMPLE_SONG.content);
+    setContent(exMeta.cleanContent);
+    setScrollMode(exMeta.scrollMode);
+    setScrollSpeed(exMeta.scrollSpeed ?? 1.0);
     setError('');
   }
 
@@ -89,6 +110,13 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     setTapTimestamps(recent);
     const computed = calculateTapBpm(recent);
     if (computed) setBpm(String(computed));
+  }
+
+  function handleStepBpm(delta: number) {
+    void triggerHaptic('light');
+    const curr = Number(bpm);
+    const base = Number.isFinite(curr) && curr >= 30 ? Math.round(curr) : 116;
+    setBpm(String(Math.min(260, Math.max(30, base + delta))));
   }
 
   function handleTransposeSong(semitones: number) {
@@ -174,6 +202,10 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     void triggerHaptic('medium');
     const durationSec = parseDurationInput(durationText);
     const id = song?.id || `song-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const contentWithMeta = embedSongFlowMeta(content, {
+      scrollMode,
+      scrollSpeed,
+    }).slice(0, 25000);
 
     onSave(
       {
@@ -186,7 +218,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
         capo: Math.round(numCapo),
         category: category.trim().slice(0, 40) || 'Türkçe Rock',
         stageNotes: stageNotes.trim().slice(0, 500),
-        content: content.slice(0, 25000),
+        content: contentWithMeta,
         createdBy: song?.createdBy || 'leader',
       },
       isNew,
@@ -304,19 +336,38 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 Tempo (BPM)
               </label>
               <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleStepBpm(-1)}
+                  data-testid="editor-bpm-down"
+                  aria-label="BPM değerini 1 azalt"
+                  className="min-h-[44px] min-w-[36px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white shrink-0"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
                 <input
                   id="song-bpm-input"
                   type="number"
+                  inputMode="numeric"
                   min={30}
                   max={260}
                   value={bpm}
                   onChange={(e) => setBpm(e.target.value)}
-                  className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-white focus:outline-none focus:border-[#1DB954]"
+                  className="flex-1 min-w-0 min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-2.5 py-2.5 text-sm font-mono tabular-nums text-white text-center focus:outline-none focus:border-[#1DB954]"
                 />
                 <button
                   type="button"
+                  onClick={() => handleStepBpm(1)}
+                  data-testid="editor-bpm-up"
+                  aria-label="BPM değerini 1 artır"
+                  className="min-h-[44px] min-w-[36px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={handleTapBpm}
-                  className="min-h-[44px] px-3.5 py-2 bg-[#242424] hover:bg-[#1DB954] hover:text-black text-xs font-mono font-bold text-white rounded-full border border-white/10 transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-3 py-2 bg-[#242424] hover:bg-[#1DB954] hover:text-black text-xs font-mono font-bold text-white rounded-full border border-white/10 transition-colors whitespace-nowrap shrink-0"
                 >
                   Tap
                 </button>
@@ -324,9 +375,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             </div>
 
             <div>
-              <label htmlFor="song-duration-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Süre (dk:sn)
-              </label>
+              <div className="flex items-center justify-between gap-1 mb-1.5">
+                <label htmlFor="song-duration-input" className="block text-xs font-medium text-[#B3B3B3]">
+                  Toplam Süre (dk:sn)
+                </label>
+                <span className="text-[11px] font-mono text-[#1ED760] tabular-nums">
+                  = {formatDuration(parsedDurationSec)}
+                </span>
+              </div>
               <input
                 id="song-duration-input"
                 type="text"
@@ -344,6 +400,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
               <input
                 id="song-capo-input"
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={12}
                 value={capo}
@@ -383,6 +440,106 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 placeholder="Örn: Akustik 4 ölçü intro, finalde nakarat 2 kez"
                 className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
               />
+            </div>
+          </div>
+
+          {/* Scroll Mode & Default Stage Speed Control Panel */}
+          <div className="bg-[#121212] border border-white/8 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Clock className="w-3.5 h-3.5 text-[#1ED760]" />
+                  Akış Hızı &amp; Süre Senkronu
+                </span>
+                <p className="text-[11px] text-[#B3B3B3]">
+                  {scrollMode === 'duration' ? (
+                    <>
+                      Toplam <strong className="text-white">{formatDuration(parsedDurationSec)}</strong>
+                      {totalPauseSec > 0 ? ` (${totalPauseSec} sn solo duruşu hariç net ${formatDuration(Math.max(10, parsedDurationSec - Math.min(totalPauseSec, Math.max(0, parsedDurationSec - 10))))})` : ''} boyunca sözler otomatik biter.
+                    </>
+                  ) : (
+                    <>
+                      Sabit BPM akışı ({formatScrollSpeed(scrollSpeed)} · ~
+                      {computeScrollVelocityPxPerSec(Number(bpm) || 116, scrollSpeed)} px/sn).
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex items-center flex-wrap gap-2 shrink-0">
+                <div
+                  className="inline-flex items-center p-0.5 bg-[#181818] border border-white/10 rounded-full"
+                  role="group"
+                  aria-label="Akış hesaplama modu"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setScrollMode('duration');
+                    }}
+                    data-testid="editor-scroll-mode-duration"
+                    aria-pressed={scrollMode === 'duration'}
+                    className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
+                      scrollMode === 'duration'
+                        ? 'bg-[#1DB954] text-black font-bold'
+                        : 'text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    Süreye Göre Otomatik
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setScrollMode('manual');
+                    }}
+                    data-testid="editor-scroll-mode-manual"
+                    aria-pressed={scrollMode === 'manual'}
+                    className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
+                      scrollMode === 'manual'
+                        ? 'bg-white text-black font-bold'
+                        : 'text-[#B3B3B3] hover:text-white'
+                    }`}
+                  >
+                    Sabit Hız (BPM)
+                  </button>
+                </div>
+
+                {/* Per-Song Scroll Speed Stepper (0.1x to 3.0x) */}
+                <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setScrollSpeed((prev) => stepScrollSpeed(prev, -1));
+                    }}
+                    data-testid="editor-speed-down"
+                    aria-label="Şarkı akış hızını azalt"
+                    className="min-h-[38px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span
+                    data-testid="editor-speed-value"
+                    className="px-2 text-xs font-mono tabular-nums font-bold text-[#1ED760] whitespace-nowrap min-w-[42px] text-center"
+                  >
+                    {formatScrollSpeed(scrollSpeed)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setScrollSpeed((prev) => stepScrollSpeed(prev, 1));
+                    }}
+                    data-testid="editor-speed-up"
+                    aria-label="Şarkı akış hızını artır"
+                    className="min-h-[38px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -549,14 +706,33 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
           {/* ChordPro Editor + Live Preview */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="flex flex-col">
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
                 <label htmlFor="song-content-textarea" className="text-xs font-medium text-[#B3B3B3]">
-                  Sözler & Akorlar (ChordPro formatı)
+                  Sözler &amp; Akorlar (ChordPro veya Üst Satır Akor)
                 </label>
                 <span className="text-[11px] font-mono text-[#6A6A6A]">
                   [Am] · **kalın** · {'{sarı:renk}'} · {'{pause:16 | Solo}'}
                 </span>
               </div>
+              {hasChordsAbove && (
+                <div className="mb-2 px-3 py-2 rounded-xl bg-[#1DB954]/10 border border-[#1DB954]/30 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] text-[#1ED760] font-medium">
+                    Üst satırdaki akorlar sözlerle otomatik eşleştirildi.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHaptic('light');
+                      setContent((prev) => convertChordsAboveToChordPro(prev));
+                    }}
+                    data-testid="editor-merge-chords-btn"
+                    className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 bg-[#1DB954] hover:bg-[#1ED760] text-black text-[11px] font-bold rounded-full transition-colors whitespace-nowrap"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    Inline [Akor] Yap
+                  </button>
+                </div>
+              )}
               <textarea
                 ref={textareaRef}
                 id="song-content-textarea"
@@ -570,7 +746,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div className="flex flex-col">
               <span className="text-xs font-medium text-[#B3B3B3] mb-1.5">Sahne Önizlemesi</span>
-              <div className="flex-1 bg-[#0A0A0A] border border-white/10 rounded-xl p-4 overflow-y-auto max-h-[320px] space-y-2">
+              <div className="flex-1 bg-[#0A0A0A] border border-white/10 rounded-xl p-4 overflow-y-auto max-h-[320px] space-y-2.5">
                 {previewLines.map((line, i) => {
                   if (line.type === 'empty') return <div key={i} className="h-3" />;
                   if (line.type === 'section') {
@@ -624,14 +800,17 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                     );
                   }
 
+                  const hasChords = line.tokens.some((t) => Boolean(t.chord));
                   return (
-                    <div key={i} className="flex flex-wrap items-end">
+                    <div key={i} className="flex flex-wrap items-end leading-snug">
                       {line.tokens.map((tok, ti) => (
-                        <span key={ti} className="inline-flex flex-col mr-0.5">
-                          <span className="text-[11px] font-mono font-bold text-[#1ED760] min-h-[1em] pr-1.5">
-                            {tok.chord ?? '\u00A0'}
-                          </span>
-                          <span className="text-sm text-white whitespace-pre-wrap">
+                        <span key={ti} className="inline-flex flex-col">
+                          {hasChords && (
+                            <span className="text-[11px] font-mono font-bold text-[#1ED760] leading-tight min-h-[1em] pr-1.5">
+                              {tok.chord ?? '\u00A0'}
+                            </span>
+                          )}
+                          <span className="text-sm text-white leading-snug whitespace-pre-wrap">
                             {tok.lyric || tok.segments?.length ? (
                               <FormattedLyricText segments={tok.segments} fallbackText={tok.lyric} />
                             ) : (
