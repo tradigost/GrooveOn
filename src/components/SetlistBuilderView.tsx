@@ -18,6 +18,7 @@ import {
   formatSetlistTotalDuration,
 } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
+import { GrooveOnLogo } from './GrooveOnLogo';
 
 const SongFormatGuideModal = lazy(() =>
   import('./SongFormatGuideModal').then((m) => ({ default: m.SongFormatGuideModal })),
@@ -514,6 +515,7 @@ export function SetlistBuilderView({
               <div className="bg-[#181818] border border-white/8 rounded-2xl divide-y divide-white/6 overflow-hidden">
                 {currentSetlist.items.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[#B3B3B3]">
+                    <GrooveOnLogo variant="mono-muted" className="w-10 h-10 mx-auto mb-2.5" />
                     Bu setlist henüz boş. Yukarıdan repertuardaki şarkıları ekleyin.
                   </div>
                 ) : (

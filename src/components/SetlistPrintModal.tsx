@@ -11,6 +11,7 @@ import {
   formatSetlistTotalDuration,
 } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
+import { GrooveOnLogo } from './GrooveOnLogo';
 
 interface SetlistPrintModalProps {
   bandName?: string;
@@ -114,16 +115,22 @@ export function SetlistPrintModal({
                   {setlist.name}
                 </h3>
               </div>
-              <p className="text-xs font-mono font-semibold text-neutral-700 tabular-nums">
-                {[
-                  setlist.venue,
-                  setlist.date,
-                  `${stats.songCount} şarkı`,
-                  formatSetlistTotalDuration(stats.totalSeconds),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
+              <div className="flex flex-col sm:items-end gap-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-display font-extrabold tracking-tight text-neutral-950">
+                  <GrooveOnLogo variant="mono-dark" className="w-5 h-5 shrink-0" />
+                  <span>GrooveOn</span>
+                </div>
+                <p className="text-xs font-mono font-semibold text-neutral-700 tabular-nums">
+                  {[
+                    setlist.venue,
+                    setlist.date,
+                    `${stats.songCount} şarkı`,
+                    formatSetlistTotalDuration(stats.totalSeconds),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
             </div>
 
             {setlist.items.length === 0 ? (

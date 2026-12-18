@@ -12,7 +12,6 @@ import {
   Maximize2,
   Minimize2,
   Minus,
-  Music2,
   Pause,
   Pencil,
   Play,
@@ -31,6 +30,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { GrooveOnLogo } from './GrooveOnLogo';
 import {
   STAGE_CUES,
   type Band,
@@ -1831,7 +1831,7 @@ export function LiveStageView({
         >
           {!currentSong ? (
             <div className="max-w-xl mx-auto py-16 text-center space-y-3">
-              <Music2 className="w-10 h-10 text-[#6A6A6A] mx-auto" />
+              <GrooveOnLogo variant="mono-muted" className="w-12 h-12 mx-auto" />
               <h2 className="text-lg font-display font-semibold text-white">Henüz Çalan Şarkı Yok</h2>
               <p className="text-sm text-[#B3B3B3]">
                 Repertuardan şarkı ekleyip bir setlist oluşturun, ardından sahneye çıkın.

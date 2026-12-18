@@ -5,6 +5,12 @@ import {
   formatSetlistTotalDuration,
 } from './musicTheory';
 
+const PRINT_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+  <path d="M 64 18 C 90 18, 106 27, 106 46 C 106 68, 75 110, 64 110 C 53 110, 22 68, 22 46 C 22 27, 38 18, 64 18 Z" fill="#111111" />
+  <path d="M 37 56 C 41.5 39, 50.5 39, 55 56 C 59.5 73, 68.5 73, 73 56 C 77.5 39, 86.5 39, 91 56" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" />
+  <circle cx="64" cy="86" r="5.5" fill="#FFFFFF" />
+</svg>`;
+
 export function escapeHtml(input: string): string {
   return input
     .replace(/&/g, '&amp;')
@@ -144,6 +150,22 @@ export function buildPrintableSetlistHtml(params: {
       align-items: flex-end;
       gap: 16px;
     }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 800;
+      font-size: 13px;
+      color: #111111;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .brand-badge svg {
+      width: 24px;
+      height: 24px;
+      display: block;
+    }
     .band-name {
       font-size: 13px;
       font-weight: 700;
@@ -233,7 +255,15 @@ export function buildPrintableSetlistHtml(params: {
       margin-top: 16px;
       font-size: 11px;
       color: #666666;
-      text-align: right;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .footer svg {
+      width: 14px;
+      height: 14px;
+      display: block;
     }
   </style>
 </head>
@@ -244,13 +274,17 @@ export function buildPrintableSetlistHtml(params: {
       <h1>${escapeHtml(setlist.name)}</h1>
       <div class="meta">${metaBits}</div>
     </div>
+    <div class="brand-badge">
+      ${PRINT_LOGO_SVG}
+      <span>GrooveOn</span>
+    </div>
   </div>
   <table>
     <tbody>
       ${rowsHtml || '<tr><td colspan="4">Bu setlistte henüz şarkı yok.</td></tr>'}
     </tbody>
   </table>
-  <div class="footer">GrooveOn (SahneAkışı) ile oluşturuldu</div>
+  <div class="footer">${PRINT_LOGO_SVG}<span>GrooveOn (SahneAkışı) ile oluşturuldu</span></div>
 </body>
 </html>`;
 }

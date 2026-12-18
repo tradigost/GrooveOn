@@ -60,4 +60,6 @@ test('buildPrintableSetlistHtml escapes dynamic strings and includes A4 print st
   assert.ok(html.includes('Cambaz &lt;Live&gt;'));
   assert.ok(html.includes('Dorock &lt;XL&gt;'));
   assert.ok(!html.includes('<Live>'));
+  assert.ok(html.includes('<svg'));
+  assert.ok(html.includes('GrooveOn (SahneAkışı) ile oluşturuldu'));
 });

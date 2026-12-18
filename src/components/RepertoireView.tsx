@@ -1,9 +1,10 @@
 import React, { Suspense, lazy, useMemo, useState } from 'react';
-import { BookOpen, ListPlus, Music2, Pencil, Play, Plus, Search, Share2, Trash2 } from 'lucide-react';
+import { BookOpen, ListPlus, Pencil, Play, Plus, Search, Share2, Trash2 } from 'lucide-react';
 import { SONG_CATEGORIES, type BandRole, type Setlist, type Song } from '../types';
 import { formatDuration } from '../utils/musicTheory';
 import { PUBLIC_DOMAIN_EXAMPLE_SONG } from '../data/songTemplates';
 import { triggerHaptic } from '../services/nativeBridge';
+import { GrooveOnLogo } from './GrooveOnLogo';
 
 const SongEditorModal = lazy(() =>
   import('./SongEditorModal').then((m) => ({ default: m.SongEditorModal })),
@@ -195,7 +196,7 @@ export function RepertoireView({
         {/* Song List */}
         {filteredSongs.length === 0 ? (
           <div className="bg-[#181818] border border-white/8 rounded-2xl p-10 sm:p-12 text-center space-y-3">
-            <Music2 className="w-9 h-9 text-[#6A6A6A] mx-auto" />
+            <GrooveOnLogo variant="mono-muted" className="w-11 h-11 mx-auto" />
             <h2 className="text-base font-display font-semibold text-white">Eşleşen şarkı bulunamadı</h2>
             <p className="text-sm text-[#B3B3B3]">
               Arama filtresini temizleyin veya repertuara yeni bir şarkı ekleyin.

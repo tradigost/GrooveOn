@@ -31,6 +31,7 @@ import { extractInviteCodeFromUrl } from './utils/mobileLinks';
 import { generateInviteCode, isValidInviteCode, normalizeInviteCode } from './utils/musicTheory';
 import { extractSharedImportFromUrl, type ImportedSongBundle } from './utils/songShare';
 import { LiveStageView } from './components/LiveStageView';
+import { GrooveOnLogo } from './components/GrooveOnLogo';
 
 const RepertoireView = lazy(() =>
   import('./components/RepertoireView').then((m) => ({ default: m.RepertoireView })),
@@ -644,13 +645,13 @@ export default function App() {
       {!hideShellChrome && (
         <header className="pt-safe shrink-0 bg-[#121212]/95 backdrop-blur-xl border-b border-white/8 z-30">
           <div className="h-12 md:h-14 landscape-compact-header px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
-            {/* Zone 1: Brand wordmark + live green indicator */}
+            {/* Zone 1: Brand wordmark + Sahne Penası vector logo */}
             <button
               type="button"
               onClick={() => handleSwitchTab('stage')}
               className="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-white hover:text-[#1ED760] transition-colors whitespace-nowrap shrink-0"
             >
-              <span className="w-2.5 h-2.5 rounded-full bg-[#1DB954] shrink-0" aria-hidden="true" />
+              <GrooveOnLogo className="w-7 h-7 shrink-0" />
               <span>GrooveOn</span>
             </button>
 
@@ -791,8 +792,9 @@ export default function App() {
 
         <Suspense
           fallback={
-            <div className="flex-1 flex items-center justify-center bg-[#121212] text-sm text-[#B3B3B3]">
-              Yükleniyor...
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#121212] text-sm text-[#B3B3B3]">
+              <GrooveOnLogo className="w-10 h-10 animate-pulse" />
+              <span>Yükleniyor...</span>
             </div>
           }
         >

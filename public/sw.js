@@ -1,9 +1,10 @@
-const CACHE_NAME = 'grooveon-shell-v1';
+const CACHE_NAME = 'grooveon-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icons/icon.svg',
+  '/icons/icon-maskable.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
 ];
