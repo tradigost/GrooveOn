@@ -72,6 +72,7 @@ def run_suite() -> None:
                 device_scale_factor=2,
                 has_touch=True,
                 is_mobile=True,
+                locale="tr-TR",
             )
             page = portrait_ctx.new_page()
             attach_error_listeners(page, console_errors, page_errors)
@@ -293,6 +294,7 @@ def run_suite() -> None:
                 device_scale_factor=2,
                 has_touch=True,
                 is_mobile=True,
+                locale="tr-TR",
             )
             lpage = landscape_ctx.new_page()
             attach_error_listeners(lpage, console_errors, page_errors)
@@ -315,6 +317,7 @@ def run_suite() -> None:
                 device_scale_factor=2,
                 has_touch=True,
                 is_mobile=True,
+                locale="tr-TR",
             )
             jpage = join_ctx.new_page()
             attach_error_listeners(jpage, console_errors, page_errors)
@@ -336,6 +339,7 @@ def run_suite() -> None:
                 device_scale_factor=2,
                 has_touch=True,
                 is_mobile=True,
+                locale="tr-TR",
             )
             epage = ext_ctx.new_page()
             attach_error_listeners(epage, console_errors, page_errors)
@@ -379,6 +383,7 @@ def run_suite() -> None:
                 device_scale_factor=2,
                 has_touch=True,
                 is_mobile=True,
+                locale="tr-TR",
             )
             spage = share_ctx.new_page()
             attach_error_listeners(spage, console_errors, page_errors)
@@ -390,15 +395,211 @@ def run_suite() -> None:
             assert "Paylaşılan E2E Şarkısı" in spage.locator('[data-testid="repertoire-view"]').inner_text()
             share_ctx.close()
 
+            # =========================================================
+            # 6. ENGLISH (en-US) PORTRAIT MOBILE FLOWS (390x844)
+            # =========================================================
+            en_ctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=2,
+                has_touch=True,
+                is_mobile=True,
+                locale="en-US",
+            )
+            en_page = en_ctx.new_page()
+            attach_error_listeners(en_page, console_errors, page_errors)
+
+            en_page.goto(BASE_URL, wait_until="domcontentloaded", timeout=20000)
+            en_page.wait_for_selector('[data-testid="live-stage-view"]', timeout=15000)
+            en_page.wait_for_timeout(300)
+
+            # 6.1 Auto-detection in en-US context
+            assert en_page.evaluate("document.documentElement.lang") == "en", (
+                f"Expected <html lang='en'>, got {en_page.evaluate('document.documentElement.lang')}"
+            )
+            assert en_page.title() == "GrooveOn — Live Stage & Repertoire", (
+                f"Unexpected EN document.title: {en_page.title()}"
+            )
+
+            en_bottom_nav = en_page.locator('nav[aria-label="Mobile bottom navigation"]')
+            assert en_bottom_nav.is_visible()
+            nav_text = en_bottom_nav.inner_text()
+            for expected_tab in ("Live Stage", "Setlists", "Repertoire", "Band & Invite"):
+                assert expected_tab in nav_text, f"Missing EN nav tab '{expected_tab}' in '{nav_text}'"
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN portrait stage overflow"
+
+            # Verify zero horizontal overflow across all 4 tabs in EN
+            en_bottom_nav.get_by_text("Setlists").click()
+            en_page.wait_for_selector('[data-testid="setlist-view"]', timeout=10000)
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN portrait setlists overflow"
+
+            en_bottom_nav.get_by_text("Repertoire").click()
+            en_page.wait_for_selector('[data-testid="repertoire-view"]', timeout=10000)
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN portrait repertoire overflow"
+
+            en_bottom_nav.get_by_text("Band & Invite").click()
+            en_page.wait_for_selector('[data-testid="band-invite-view"]', timeout=10000)
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN portrait band overflow"
+
+            # 6.2 Language switching (EN -> TR -> EN) via header & band switchers + 44px touch target + reload persistence
+            band_switcher = en_page.locator('[data-testid="band-language-switcher"]')
+            assert band_switcher.is_visible()
+            band_switcher_box = band_switcher.bounding_box()
+            assert band_switcher_box and band_switcher_box["height"] >= 44, (
+                f"Band language switcher height must be >= 44px, got {band_switcher_box}"
+            )
+            band_tr_btn = band_switcher.get_by_role("button", name="Türkçe")
+            band_tr_box = band_tr_btn.bounding_box()
+            assert band_tr_box and band_tr_box["height"] >= 44, (
+                f"Band switcher button height must be >= 44px, got {band_tr_box}"
+            )
+
+            # Switch EN -> TR via header switcher
+            header_switcher = en_page.locator('[data-testid="language-switcher"]')
+            header_switcher.locator('[data-testid="lang-btn-tr"]').click()
+            en_page.wait_for_timeout(150)
+            assert en_page.evaluate("document.documentElement.lang") == "tr"
+            assert en_page.evaluate("window.localStorage.getItem('grooveon_locale_v1')") == "tr"
+            assert "Canlı Sahne" in en_page.locator('nav[aria-label="Mobil alt gezinme"]').inner_text()
+
+            # Switch TR -> EN via band switcher
+            band_switcher.get_by_role("button", name="English").click()
+            en_page.wait_for_timeout(150)
+            assert en_page.evaluate("document.documentElement.lang") == "en"
+            assert en_page.evaluate("window.localStorage.getItem('grooveon_locale_v1')") == "en"
+
+            # Reload persistence check
+            en_page.reload(wait_until="domcontentloaded", timeout=20000)
+            en_page.wait_for_selector('[data-testid="live-stage-view"]', timeout=15000)
+            assert en_page.evaluate("document.documentElement.lang") == "en"
+
+            # ?lang=tr query override + URL cleanup on manual switch back to EN
+            en_page.goto(f"{BASE_URL}/?lang=tr", wait_until="domcontentloaded", timeout=20000)
+            en_page.wait_for_selector('[data-testid="live-stage-view"]', timeout=15000)
+            assert en_page.evaluate("document.documentElement.lang") == "tr"
+            en_page.locator('[data-testid="language-switcher"] [data-testid="lang-btn-en"]').click()
+            en_page.wait_for_timeout(150)
+            assert en_page.evaluate("document.documentElement.lang") == "en"
+            assert "lang=" not in en_page.url, f"Expected ?lang= to be cleaned from URL, got {en_page.url}"
+
+            # 6.3 Add a song in English & verify it renders in Live Stage in English
+            en_bottom_nav = en_page.locator('nav[aria-label="Mobile bottom navigation"]')
+            en_bottom_nav.get_by_text("Repertoire").click()
+            en_page.wait_for_selector('[data-testid="repertoire-view"]', timeout=10000)
+            en_page.get_by_role("button", name="Add New Song").click()
+            en_page.wait_for_selector('#song-title-input', timeout=10000)
+            en_page.locator('#song-title-input').fill("Midnight Groove EN Test")
+            en_page.locator('#song-artist-input').fill("The Test Band")
+            en_page.locator('#song-content-textarea').fill(
+                "[Chorus]\n[Am]Play it {yellow:highlight} [G]tonight\n{pause:8 | Guitar Solo}"
+            )
+            en_page.get_by_role("button", name="Add to Repertoire").click()
+            en_page.wait_for_timeout(200)
+            assert "Midnight Groove EN Test" in en_page.locator('[data-testid="repertoire-view"]').inner_text()
+
+            # 6.5 Open Share / Export modal in English & verify zero overflow
+            en_page.locator('[data-testid="share-repertoire-btn"]').click()
+            en_page.wait_for_selector('[data-testid="share-modal"]', timeout=10000)
+            share_modal_text = en_page.locator('[data-testid="share-modal"]').inner_text()
+            assert "Share / Export" in share_modal_text
+            assert "Share on WhatsApp" in share_modal_text
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN ShareModal overflow"
+            en_page.locator('[data-testid="close-share-modal-btn"]').click()
+            assert en_page.locator('[data-testid="share-modal"]').count() == 0
+
+            # Play newly added EN song on Live Stage
+            en_page.locator('button[aria-label="Play Midnight Groove EN Test live on stage"]').click()
+            en_page.wait_for_selector('[data-testid="live-stage-view"]', timeout=10000)
+            stage_text = en_page.locator('[data-testid="live-stage-view"]').inner_text()
+            assert "Midnight Groove EN Test" in en_page.locator('[data-testid="current-song-title"]').inner_text()
+            assert "Guitar Solo" in stage_text
+            assert "highlight" in stage_text
+            assert "Start" in en_page.locator('[data-testid="toggle-scroll-btn"]').inner_text()
+
+            # 6.4 Open Setlists -> Stage Sheet / PDF print preview in English
+            en_bottom_nav.get_by_text("Setlists").click()
+            en_page.wait_for_selector('[data-testid="setlist-view"]', timeout=10000)
+            en_page.get_by_role("button", name="Stage Sheet / PDF").click()
+            en_page.wait_for_selector('[data-testid="setlist-print-modal"]', timeout=10000)
+            print_text = en_page.locator('[data-testid="setlist-print-modal"]').inner_text()
+            assert "Stage Sheet" in print_text
+            assert "Sahne Kağıdı" not in print_text, f"Found stray Turkish in EN print modal: {print_text}"
+            assert "şarkı" not in print_text, f"Found stray Turkish 'şarkı' in EN print modal: {print_text}"
+            assert en_page.evaluate("document.documentElement.scrollWidth") <= 390, "EN SetlistPrintModal overflow"
+            en_page.locator('[data-testid="close-print-modal-btn"]').click()
+            assert en_page.locator('[data-testid="setlist-print-modal"]').count() == 0
+
+            # 6.7a Offline banner in English
+            en_ctx.set_offline(True)
+            en_page.evaluate("window.dispatchEvent(new Event('offline'))")
+            en_page.wait_for_timeout(150)
+            assert en_page.get_by_text("Offline mode", exact=False).is_visible()
+            en_ctx.set_offline(False)
+            en_ctx.close()
+
+            # =========================================================
+            # 7. ENGLISH LANDSCAPE FLOW (844x390)
+            # =========================================================
+            en_land_ctx = browser.new_context(
+                viewport={"width": 844, "height": 390},
+                device_scale_factor=2,
+                has_touch=True,
+                is_mobile=True,
+                locale="en-US",
+            )
+            en_lpage = en_land_ctx.new_page()
+            attach_error_listeners(en_lpage, console_errors, page_errors)
+            en_lpage.goto(BASE_URL, wait_until="domcontentloaded", timeout=20000)
+            en_lpage.wait_for_selector('[data-testid="live-stage-view"]', timeout=15000)
+            en_lpage.wait_for_timeout(200)
+
+            assert en_lpage.evaluate("document.documentElement.lang") == "en"
+            assert en_lpage.evaluate("document.documentElement.scrollWidth") <= 844, "EN landscape overflow"
+            header_scroll_w = en_lpage.locator("header").evaluate("el => el.scrollWidth")
+            assert header_scroll_w <= 844, f"EN landscape header overflow: {header_scroll_w}px"
+            header_btn_overflow = en_lpage.evaluate(
+                """() => {
+                    const buttons = Array.from(document.querySelectorAll('header button'));
+                    return buttons
+                        .map(b => ({ text: (b.textContent || '').trim(), right: b.getBoundingClientRect().right }))
+                        .filter(b => b.right > 844.5);
+                }"""
+            )
+            assert not header_btn_overflow, f"EN landscape header buttons overflow 844px: {header_btn_overflow}"
+            en_land_ctx.close()
+
+            # =========================================================
+            # 8. ENGLISH WHATSAPP JOIN FLOW (/?join=SHN-7K4M)
+            # =========================================================
+            en_join_ctx = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=2,
+                has_touch=True,
+                is_mobile=True,
+                locale="en-US",
+            )
+            en_jpage = en_join_ctx.new_page()
+            attach_error_listeners(en_jpage, console_errors, page_errors)
+            en_jpage.goto(f"{BASE_URL}/?join=SHN-7K4M", wait_until="domcontentloaded", timeout=20000)
+            en_jpage.wait_for_selector('[data-testid="band-invite-view"]', timeout=15000)
+            assert en_jpage.evaluate("document.documentElement.lang") == "en"
+            assert en_jpage.locator("#join-code-input").input_value() == "SHN-7K4M"
+            en_jpage.locator("#join-name-input").fill("Alex Stage")
+            en_jpage.get_by_role("button", name="Join Band").click()
+            en_jpage.wait_for_timeout(200)
+            assert "Alex Stage" in en_jpage.locator('[data-testid="band-invite-view"]').inner_text()
+            en_join_ctx.close()
+
             assert not page_errors, f"Uncaught page errors: {page_errors}"
             assert not console_errors, f"Console errors: {console_errors}"
 
             print(
                 "ALL E2E MOBILE SCENARIOS PASSED! "
-                "(Portrait 390x844, Transpose & Persistence, Web Audio Count-In, 0.1x Slow Speed, "
-                "BPM Flow Highlight, Solo Snake Countdown & 3-2-1 Flash, Bluetooth Pedal Shortcuts, "
-                "Stage Lock, Cues, Editor Bold/Color/Transpose/Pause, Song/Repertoire Share & ?importSong, "
-                "PDF Stage Sheet, Offline Mode, Landscape 844x390, WhatsApp ?join=SHN-7K4M & ?join=SHN-9Z8X)"
+                "(TR + EN Portrait 390x844, Auto-Detect & Switcher Persistence, ?lang Override, "
+                "Transpose & Persistence, Web Audio Count-In, 0.1x Slow Speed, BPM Flow Highlight, "
+                "Solo Snake Countdown & 3-2-1 Flash, Bluetooth Pedal Shortcuts, Stage Lock, Cues, "
+                "Editor Bold/Color/Transpose/Pause, Song/Repertoire Share & ?importSong, "
+                "PDF Stage Sheet TR+EN, Offline Mode TR+EN, Landscape 844x390 TR+EN, "
+                "WhatsApp ?join=SHN-7K4M TR+EN & ?join=SHN-9Z8X)"
             )
             browser.close()
     finally:

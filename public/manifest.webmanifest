@@ -1,8 +1,7 @@
 {
-  "name": "GrooveOn — SahneAkışı",
+  "name": "GrooveOn — Live Stage & Repertoire",
   "short_name": "GrooveOn",
-  "description": "Müzik grupları için canlı sahne yönetimi, anlık şarkı senkronizasyonu, kayan teleprompter ve konser setlisti uygulaması.",
-  "lang": "tr",
+  "description": "Live stage management, real-time song sync, auto-scrolling teleprompter, and concert setlist builder for bands.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

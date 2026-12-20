@@ -20,6 +20,7 @@ import {
   serializeSongsExportJson,
 } from '../utils/songShare';
 import { isNativeMobile, shareInviteContent, triggerHaptic } from '../services/nativeBridge';
+import { useI18n } from '../i18n';
 
 interface ShareModalProps {
   mode: 'song' | 'repertoire';
@@ -40,6 +41,7 @@ export function ShareModal({
   onImportSongs,
   onClose,
 }: ShareModalProps) {
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<'share' | 'import'>('share');
   const [copiedKind, setCopiedKind] = useState<'none' | 'link' | 'text'>('none');
   const [importInput, setImportInput] = useState('');
@@ -62,15 +64,15 @@ export function ShareModal({
     if (mode === 'song' && song) {
       return buildSongShareLink(origin, song);
     }
-    return buildRepertoireShareLink(origin, bandName, songs);
-  }, [mode, song, origin, bandName, songs]);
+    return buildRepertoireShareLink(origin, bandName, songs, locale);
+  }, [mode, song, origin, bandName, songs, locale]);
 
   const shareText = useMemo(() => {
     if (mode === 'song' && song) {
-      return formatSongShareText(song, linkResult.url);
+      return formatSongShareText(song, linkResult.url, locale);
     }
-    return formatRepertoireShareText(bandName, songs, linkResult.url);
-  }, [mode, song, bandName, songs, linkResult.url]);
+    return formatRepertoireShareText(bandName, songs, linkResult.url, locale);
+  }, [mode, song, bandName, songs, linkResult.url, locale]);
 
   const whatsappHref = useMemo(
     () => `https://wa.me/?text=${encodeURIComponent(shareText)}`,
@@ -83,8 +85,8 @@ export function ShareModal({
   );
 
   const previewParsed = useMemo(
-    () => parseImportedTextOrJson(importInput),
-    [importInput],
+    () => parseImportedTextOrJson(importInput, locale),
+    [importInput, locale],
   );
 
   async function handleCopy(value: string, kind: 'link' | 'text') {
@@ -104,8 +106,8 @@ export function ShareModal({
     void triggerHaptic('light');
     const title =
       mode === 'song' && song
-        ? `${song.title} — GrooveOn Şarkı Paylaşımı`
-        : `${bandName} — GrooveOn Repertuarı`;
+        ? t('share.systemTitleSong', { title: song.title })
+        : t('share.systemTitleRepertoire', { bandName });
     const ok = await shareInviteContent({
       title,
       text: shareText,
@@ -124,7 +126,7 @@ export function ShareModal({
     const slugBase =
       mode === 'song' && song
         ? song.title
-        : `${bandName}-repertuar`;
+        : `${bandName}-${locale === 'en' ? 'repertoire' : 'repertuar'}`;
     const slug = slugBase
       .toLowerCase()
       .replace(/[^a-z0-9çğıöşü]+/gi, '-')
@@ -156,7 +158,7 @@ export function ShareModal({
       void triggerHaptic('warning');
       setImportStatus({
         type: 'error',
-        text: 'Geçerli bir GrooveOn paylaşım linki, JSON yedeği veya ChordPro şarkı metni yapıştırın.',
+        text: t('share.importErrorInvalid'),
       });
       return;
     }
@@ -164,10 +166,20 @@ export function ShareModal({
     onImportSongs(previewParsed.songs);
     setImportStatus({
       type: 'success',
-      text: `${previewParsed.songs.length} şarkı repertuara eklendi!`,
+      text:
+        previewParsed.songs.length === 1
+          ? t('share.importSuccessSingle')
+          : t('share.importSuccess', { count: previewParsed.songs.length }),
     });
     setImportInput('');
   }
+
+  const detectedTitles = previewParsed
+    ? `${previewParsed.songs
+        .map((s) => s.title)
+        .slice(0, 3)
+        .join(', ')}${previewParsed.songs.length > 3 ? '...' : ''}`
+    : '';
 
   return (
     <div
@@ -185,20 +197,20 @@ export function ShareModal({
             <div className="min-w-0">
               <h2 id="share-modal-title" className="text-lg font-display font-bold text-white truncate">
                 {mode === 'song' && song
-                  ? `Şarkıyı Paylaş: ${song.title}`
-                  : `Repertuar Paylaş & Aktar (${songs.length} Şarkı)`}
+                  ? t('share.headerSong', { title: song.title })
+                  : songs.length === 1
+                    ? t('share.headerRepertoireSingle')
+                    : t('share.headerRepertoire', { count: songs.length })}
               </h2>
               <p className="text-xs text-[#B3B3B3] truncate">
-                {mode === 'song'
-                  ? 'WhatsApp, doğrudan içe aktarma linki veya ChordPro metni olarak gönder.'
-                  : 'Tüm repertuarı link veya JSON yedeği olarak paylaş ve dışarıdan şarkı ekle.'}
+                {mode === 'song' ? t('share.subtitleSong') : t('share.subtitleRepertoire')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Paylaşım penceresini kapat"
+            aria-label={t('share.closeAria')}
             data-testid="close-share-modal-btn"
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828] transition-colors shrink-0"
           >
@@ -212,25 +224,25 @@ export function ShareModal({
             <button
               type="button"
               onClick={() => setActiveTab('share')}
-              className={`min-h-[40px] px-4 py-2 text-xs font-semibold border-b-2 transition-colors ${
+              className={`min-h-[40px] px-4 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
                 activeTab === 'share'
                   ? 'border-[#1DB954] text-white'
                   : 'border-transparent text-[#B3B3B3] hover:text-white'
               }`}
             >
-              Paylaş / Dışa Aktar
+              {t('share.tabShare')}
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('import')}
               data-testid="share-modal-import-tab"
-              className={`min-h-[40px] px-4 py-2 text-xs font-semibold border-b-2 transition-colors ${
+              className={`min-h-[40px] px-4 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
                 activeTab === 'import'
                   ? 'border-[#1DB954] text-white'
                   : 'border-transparent text-[#B3B3B3] hover:text-white'
               }`}
             >
-              Link / JSON / Metin İçe Aktar
+              {t('share.tabImport')}
             </button>
           </div>
         )}
@@ -241,7 +253,7 @@ export function ShareModal({
             <>
               {linkResult.tooLong && (
                 <div className="bg-[#FFA42B]/10 border border-[#FFA42B]/35 rounded-xl px-4 py-3 text-xs text-[#FFA42B]">
-                  Repertuar boyutu tek link limiti (6000 karakter) aştığı için paylaşım bağlantısı oluşturulamadı. Aşağıdaki <strong>.json Dosyası İndir</strong> veya <strong>Metni Kopyala</strong> butonlarını kullanabilirsin.
+                  {t('share.tooLongWarning')}
                 </div>
               )}
 
@@ -258,7 +270,7 @@ export function ShareModal({
                   className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.98] text-black font-bold text-sm rounded-full transition-all"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  WhatsApp ile Paylaş
+                  {t('share.whatsappBtn')}
                 </a>
 
                 <button
@@ -267,7 +279,7 @@ export function ShareModal({
                   className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-2.5 bg-[#282828] hover:bg-[#333333] text-white font-semibold text-sm rounded-full transition-colors"
                 >
                   <Share2 className="w-4 h-4 text-[#1ED760]" />
-                  Cihazda Paylaş
+                  {t('share.deviceShareBtn')}
                 </button>
 
                 {linkResult.url && (
@@ -282,7 +294,7 @@ export function ShareModal({
                     ) : (
                       <Link2 className="w-4 h-4 text-[#1ED760]" />
                     )}
-                    {copiedKind === 'link' ? 'Link Kopyalandı!' : 'İçe Aktarma Linkini Kopyala'}
+                    {copiedKind === 'link' ? t('share.linkCopied') : t('share.copyLinkBtn')}
                   </button>
                 )}
 
@@ -297,7 +309,7 @@ export function ShareModal({
                   ) : (
                     <Copy className="w-4 h-4" />
                   )}
-                  {copiedKind === 'text' ? 'Metin Kopyalandı!' : 'Metin & Akorları Kopyala'}
+                  {copiedKind === 'text' ? t('share.textCopied') : t('share.copyTextBtn')}
                 </button>
 
                 <button
@@ -307,13 +319,13 @@ export function ShareModal({
                   className="sm:col-span-2 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 bg-[#121212] hover:bg-[#242424] border border-white/15 text-white font-semibold text-xs sm:text-sm rounded-full transition-colors"
                 >
                   <Download className="w-4 h-4 text-[#1ED760]" />
-                  GrooveOn Yedeği İndir (.json)
+                  {t('share.downloadJsonBtn')}
                 </button>
               </div>
 
               {/* Preview Box */}
               <div className="space-y-1.5">
-                <span className="text-xs font-medium text-[#B3B3B3]">Paylaşılacak Önizleme</span>
+                <span className="text-xs font-medium text-[#B3B3B3]">{t('share.previewLabel')}</span>
                 <pre className="bg-[#0A0A0A] border border-white/10 rounded-xl p-3.5 text-xs font-mono text-[#B3B3B3] whitespace-pre-wrap max-h-52 overflow-y-auto leading-relaxed">
                   {shareText}
                 </pre>
@@ -323,11 +335,11 @@ export function ShareModal({
             <div className="space-y-4">
               <div className="bg-[#121212] border border-white/8 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs text-[#B3B3B3] leading-relaxed">
-                  Bir arkadaşının gönderdiği <strong className="text-white">.json</strong> dosyasını yükle veya link / ChordPro şarkı metnini aşağıya yapıştır.
+                  {t('share.importFileHint')}
                 </p>
                 <label className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 bg-[#242424] hover:bg-[#282828] border border-white/10 text-white text-xs font-semibold rounded-full cursor-pointer whitespace-nowrap shrink-0">
                   <Upload className="w-3.5 h-3.5 text-[#1ED760]" />
-                  Dosya Seç (.json / .txt)
+                  {t('share.chooseFileBtn')}
                   <input
                     type="file"
                     accept=".json,.cho,.chordpro,.txt,application/json,text/plain"
@@ -339,7 +351,7 @@ export function ShareModal({
 
               <div>
                 <label htmlFor="share-import-textarea" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                  Link, JSON Yedeği veya ChordPro Metni
+                  {t('share.importTextareaLabel')}
                 </label>
                 <textarea
                   id="share-import-textarea"
@@ -349,14 +361,19 @@ export function ShareModal({
                     setImportInput(e.target.value);
                     setImportStatus(null);
                   }}
-                  placeholder="https://.../?importSong=...  veya  { ... } JSON yedeği  veya  [Am]Sözler [G]buraya..."
+                  placeholder={t('share.importPlaceholder')}
                   className="w-full bg-[#0A0A0A] border border-white/10 rounded-xl p-3.5 text-xs font-mono text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                 />
               </div>
 
               {previewParsed && (
                 <div className="bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl px-4 py-2.5 text-xs text-[#1ED760]">
-                  Algılandı: <strong>{previewParsed.songs.length} şarkı</strong> ({previewParsed.songs.map((s) => s.title).slice(0, 3).join(', ')}{previewParsed.songs.length > 3 ? '...' : ''})
+                  {previewParsed.songs.length === 1
+                    ? t('share.detectedSongsSingle', { titles: detectedTitles })
+                    : t('share.detectedSongs', {
+                        count: previewParsed.songs.length,
+                        titles: detectedTitles,
+                      })}
                 </div>
               )}
 
@@ -380,7 +397,7 @@ export function ShareModal({
                   data-testid="import-songs-submit-btn"
                   className="min-h-[44px] px-5 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all"
                 >
-                  Repertuara İçe Aktar
+                  {t('share.importSubmitBtn')}
                 </button>
               </div>
             </div>

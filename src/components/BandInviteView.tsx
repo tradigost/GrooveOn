@@ -4,6 +4,7 @@ import {
   Check,
   Cloud,
   Copy,
+  Globe,
   LogIn,
   LogOut,
   MessageCircle,
@@ -15,7 +16,8 @@ import {
   Users,
 } from 'lucide-react';
 import { INSTRUMENTS, type Band, type BandMember, type BandRole } from '../types';
-import { isEmbeddedInAppBrowser } from '../utils/authErrors';
+import { getInstrumentLabel, useI18n } from '../i18n';
+import { formatFirestoreJoinError, isEmbeddedInAppBrowser } from '../utils/authErrors';
 import { buildWhatsAppInvite, isValidInviteCode, normalizeInviteCode } from '../utils/musicTheory';
 import { resolvePublicAppOrigin } from '../utils/mobileLinks';
 import { summarizeBandPresence } from '../utils/presence';
@@ -68,6 +70,7 @@ export function BandInviteView({
   onRemoveMember,
   onAddDemoMember,
 }: BandInviteViewProps) {
+  const { locale, setLocale, t } = useI18n();
   const isLeader = effectiveRole === 'leader';
   const [copied, setCopied] = useState(false);
   const [joinCode, setJoinCode] = useState(pendingJoinCode || '');
@@ -109,8 +112,8 @@ export function BandInviteView({
   );
 
   const presence = useMemo(
-    () => summarizeBandPresence(members, presenceNowMs),
-    [members, presenceNowMs],
+    () => summarizeBandPresence(members, presenceNowMs, locale),
+    [members, presenceNowMs, locale],
   );
   const inviteData = useMemo(
     () =>
@@ -119,8 +122,9 @@ export function BandInviteView({
         bandName: band.name,
         leaderName: band.leaderName,
         inviteCode: band.inviteCode,
+        locale,
       }),
-    [origin, band.name, band.leaderName, band.inviteCode],
+    [origin, band.name, band.leaderName, band.inviteCode, locale],
   );
 
   async function handleCopyLink() {
@@ -137,7 +141,7 @@ export function BandInviteView({
   async function handleNativeShare() {
     void triggerHaptic('light');
     const shared = await shareInviteContent({
-      title: `${band.name} — GrooveOn Canlı Sahne Daveti`,
+      title: t('band.nativeShareTitle', { bandName: band.name }),
       text: inviteData.messageText,
       url: inviteData.joinUrl,
     });
@@ -152,18 +156,21 @@ export function BandInviteView({
     const normalized = normalizeInviteCode(joinCode);
     if (!isValidInviteCode(normalized)) {
       void triggerHaptic('warning');
-      setJoinStatus({ type: 'error', text: 'Lütfen geçerli bir davet kodu girin (örn: SHN-7K4M).' });
+      setJoinStatus({ type: 'error', text: t('band.joinInvalidCode') });
       return;
     }
 
     if (!isAuthenticated) {
       if (normalized === normalizeInviteCode(band.inviteCode)) {
         void triggerHaptic('success');
-        const cleanName = joinName.trim() || 'Yeni Üye';
+        const cleanName = joinName.trim() || t('band.newMemberDefault');
         onAddDemoMember(cleanName, joinInstrument);
         setJoinStatus({
           type: 'success',
-          text: `${cleanName} (${joinInstrument}) gruba eklendi! Gerçek çoklu cihaz senkronizasyonu için Google ile giriş yapın.`,
+          text: t('band.joinDemoAdded', {
+            name: cleanName,
+            instrument: getInstrumentLabel(joinInstrument, locale),
+          }),
         });
         setJoinCode('');
         return;
@@ -171,22 +178,26 @@ export function BandInviteView({
       void triggerHaptic('warning');
       setJoinStatus({
         type: 'error',
-        text: 'Başka bir grubun davet koduna katılmak için önce Google ile giriş yapın.',
+        text: t('band.joinNeedGoogle'),
       });
       return;
     }
 
     setJoinBusy(true);
     try {
-      await onJoinByCode(normalized, joinName.trim() || userName || 'Müzisyen', joinInstrument);
+      await onJoinByCode(
+        normalized,
+        joinName.trim() || userName || t('band.defaultMusician'),
+        joinInstrument,
+      );
       void triggerHaptic('success');
-      setJoinStatus({ type: 'success', text: 'Gruba başarıyla katıldınız! Canlı sahne eşitlendi.' });
+      setJoinStatus({ type: 'success', text: t('band.joinSuccess') });
       setJoinCode('');
     } catch (err) {
       void triggerHaptic('warning');
       setJoinStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gruba katılırken bir hata oluştu.',
+        text: formatFirestoreJoinError(err, locale),
       });
     } finally {
       setJoinBusy(false);
@@ -202,6 +213,8 @@ export function BandInviteView({
     setShowCreateBand(false);
   }
 
+  const accountLabel = userEmail || userName || '';
+
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 py-5 pb-tab-safe md:pb-10" data-testid="band-invite-view">
       <div className="max-w-5xl mx-auto space-y-5">
@@ -209,10 +222,10 @@ export function BandInviteView({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-white/8">
           <div>
             <h1 className="text-2xl lg:text-3xl font-display font-bold text-white tracking-tight">
-              Grup Yönetimi &amp; WhatsApp Daveti
+              {t('band.pageTitle')}
             </h1>
             <p className="text-sm text-[#B3B3B3] mt-1">
-              Ekip arkadaşlarını WhatsApp’tan tek dokunuşla davet et, sahnede tüm ekranları anlık eşitle.
+              {t('band.pageSubtitle')}
             </p>
           </div>
           {isAuthenticated && (
@@ -224,12 +237,12 @@ export function BandInviteView({
               }}
               className="min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full whitespace-nowrap shrink-0"
             >
-              Yeni Grup Kur
+              {t('band.createBand')}
             </button>
           )}
         </div>
 
-        {/* Cloud Sync / Google Login Banner */}
+        {/* Cloud Sync / Google Login Banner + App Language Preference */}
         <div className="bg-[#181818] border border-white/8 rounded-2xl p-5 flex flex-col gap-3">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
@@ -245,18 +258,18 @@ export function BandInviteView({
                 />
                 <span>
                   {isCloudMode
-                    ? `Canlı Bulut Senkronizasyonu Aktif (${userEmail || userName})`
+                    ? t('band.cloudActiveTitle', { account: accountLabel })
                     : isAuthenticated
-                      ? `Google Oturumu Açık (${userEmail || userName}) — Davet Kodu Bekleniyor`
-                      : 'Hızlı Demo Sahne Modu — Çoklu Cihaz Senkronizasyonu İçin Giriş Yap'}
+                      ? t('band.googleSignedInWaitingTitle', { account: accountLabel })
+                      : t('band.demoBannerTitle')}
                 </span>
               </div>
               <p className="text-xs text-[#B3B3B3] leading-relaxed max-w-2xl">
                 {isCloudMode
-                  ? 'Yaptığın her şarkı değişikliği, setlist güncellemesi ve canlı sahne işareti Firestore üzerinden tüm grup üyelerinin telefonlarına anlık olarak aktarılır.'
+                  ? t('band.cloudActiveDesc')
                   : isAuthenticated
-                    ? 'Google hesabın bağlandı! Aşağıdaki Davet Kodu ile Katıl kartından Gruba Katıl’a dokunabilir veya sağ üstten Yeni Grup Kur ile kendi sahneni açabilirsin.'
-                    : 'Şu an tüm özellikleri yerel olarak test edebilirsin. Grup arkadaşlarının kendi telefonlarından WhatsApp linkiyle bağlanıp canlı şarkıyı görmesi için Google hesabınla canlı odayı başlat.'}
+                    ? t('band.googleSignedInWaitingDesc')
+                    : t('band.demoBannerDesc')}
               </p>
             </div>
 
@@ -268,7 +281,7 @@ export function BandInviteView({
                   className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Çıkış Yap
+                  {t('auth.signOut')}
                 </button>
               ) : (
                 <button
@@ -282,7 +295,7 @@ export function BandInviteView({
                   className="inline-flex items-center gap-2 min-h-[48px] px-5 py-2.5 text-sm font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] disabled:opacity-60 text-black rounded-full transition-all whitespace-nowrap"
                 >
                   <LogIn className="w-4 h-4" />
-                  {authBusy ? 'Bağlanıyor...' : 'Google ile Canlı Odayı Aç'}
+                  {authBusy ? t('band.connecting') : t('band.openLiveRoomGoogle')}
                 </button>
               )}
             </div>
@@ -291,17 +304,63 @@ export function BandInviteView({
           {!isAuthenticated && embeddedBrowser && (
             <div className="bg-[#FFA42B]/10 border border-[#FFA42B]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#FFA42B] flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>
-                Uygulama içi tarayıcı (WhatsApp/Instagram WebView) algılandı. Google ile giriş açılmazsa sağ üstteki <strong>⋮</strong> menüsünden <strong>Chrome veya Safari’de aç</strong> seçeneğini kullanın.
-              </span>
+              <span>{t('band.embeddedWebViewWarning')}</span>
             </div>
           )}
+
+          {/* Secondary App Language Switcher (Full 44px touch target) */}
+          <div className="pt-3 border-t border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Globe className="w-4 h-4 text-[#B3B3B3] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white">{t('band.languageTitle')}</p>
+                <p className="text-[11px] text-[#B3B3B3] truncate">{t('band.languageSubtitle')}</p>
+              </div>
+            </div>
+            <div
+              role="group"
+              aria-label={t('app.languageSwitcherAria')}
+              data-testid="band-language-switcher"
+              className="inline-flex items-center bg-[#242424] border border-white/10 rounded-full p-1 min-h-[44px] self-start sm:self-auto shrink-0"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHaptic('light');
+                  setLocale('tr');
+                }}
+                aria-pressed={locale === 'tr'}
+                className={`min-h-[44px] px-4 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap ${
+                  locale === 'tr'
+                    ? 'bg-white text-black'
+                    : 'text-[#B3B3B3] hover:text-white'
+                }`}
+              >
+                {t('band.languageTr')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHaptic('light');
+                  setLocale('en');
+                }}
+                aria-pressed={locale === 'en'}
+                className={`min-h-[44px] px-4 py-1.5 text-xs font-bold rounded-full transition-colors whitespace-nowrap ${
+                  locale === 'en'
+                    ? 'bg-white text-black'
+                    : 'text-[#B3B3B3] hover:text-white'
+                }`}
+              >
+                {t('band.languageEn')}
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Band Switcher (when signed into multiple bands) */}
         {isCloudMode && allUserBands.length > 1 && (
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-[#B3B3B3]">Aktif Grubun:</span>
+            <span className="text-xs text-[#B3B3B3]">{t('band.activeBandLabel')}</span>
             {allUserBands.map((b) => (
               <button
                 key={b.id}
@@ -330,7 +389,7 @@ export function BandInviteView({
           >
             <div>
               <label htmlFor="create-band-name" className="block text-xs text-[#B3B3B3] mb-1.5">
-                Yeni Grup Adı *
+                {t('band.newBandNameLabel')}
               </label>
               <input
                 id="create-band-name"
@@ -339,13 +398,13 @@ export function BandInviteView({
                 maxLength={80}
                 value={newBandName}
                 onChange={(e) => setNewBandName(e.target.value)}
-                placeholder="Örn: Gece Yolcuları Cover Band"
+                placeholder={t('band.newBandNamePlaceholder')}
                 className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
               />
             </div>
             <div>
               <label htmlFor="create-band-inst" className="block text-xs text-[#B3B3B3] mb-1.5">
-                Senin Enstrümanın
+                {t('band.yourInstrumentLabel')}
               </label>
               <select
                 id="create-band-inst"
@@ -355,7 +414,7 @@ export function BandInviteView({
               >
                 {INSTRUMENTS.map((inst) => (
                   <option key={inst} value={inst}>
-                    {inst}
+                    {getInstrumentLabel(inst, locale)}
                   </option>
                 ))}
               </select>
@@ -364,7 +423,7 @@ export function BandInviteView({
               type="submit"
               className="min-h-[44px] px-5 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-sm rounded-full"
             >
-              Grubu Oluştur
+              {t('band.createBandSubmit')}
             </button>
           </form>
         )}
@@ -377,10 +436,12 @@ export function BandInviteView({
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-display font-bold text-white">
-                    WhatsApp’tan Ekibi Davet Et
+                    {t('band.whatsappCardTitle')}
                   </h2>
                   <p className="text-xs text-[#B3B3B3] mt-0.5">
-                    Grup: <span className="text-white font-medium">{band.name}</span> · Kurucu: {band.leaderName}
+                    {t('band.groupLabel')}{' '}
+                    <span className="text-white font-medium">{band.name}</span> ·{' '}
+                    {t('band.founderLabel')} {band.leaderName}
                   </p>
                 </div>
                 {isLeader && (
@@ -399,7 +460,7 @@ export function BandInviteView({
                     className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs text-[#B3B3B3] hover:text-white bg-[#242424] rounded-full border border-white/10 whitespace-nowrap"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-                    Kodu Yenile
+                    {t('band.regenerateCode')}
                   </button>
                 )}
               </div>
@@ -408,7 +469,8 @@ export function BandInviteView({
                 <div className="bg-[#FFA42B]/10 border border-[#FFA42B]/35 rounded-xl px-3.5 py-2.5 text-xs text-[#FFA42B] flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Demo Kodu Uyarısı:</strong> Şu an yerel demo modundasınız. Arkadaşlarının kendi telefonlarından bağlanabilmesi için önce yukarıdan Google ile giriş yapın (ardından gerçek grup kodun oluşur).
+                    <strong>{t('band.demoCodeWarningTitle')}</strong>{' '}
+                    {t('band.demoCodeWarningBody')}
                   </span>
                 </div>
               )}
@@ -416,7 +478,7 @@ export function BandInviteView({
               {/* Invite Code Box */}
               <div className="bg-[#121212] border border-white/10 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <span className="text-xs text-[#B3B3B3] block">Grup Davet Kodu</span>
+                  <span className="text-xs text-[#B3B3B3] block">{t('band.inviteCodeBoxLabel')}</span>
                   <span
                     data-testid="band-invite-code"
                     className="text-2xl font-mono font-bold tracking-widest text-[#1ED760] tabular-nums"
@@ -448,7 +510,7 @@ export function BandInviteView({
                 className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-3 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.98] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap"
               >
                 <MessageCircle className="w-4 h-4" />
-                WhatsApp ile Grubu Davet Et
+                {t('band.whatsappInviteBtn')}
               </a>
               <div className="flex items-center gap-2">
                 <button
@@ -458,7 +520,7 @@ export function BandInviteView({
                   className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-3 bg-[#282828] hover:bg-[#333333] text-white font-semibold text-sm rounded-full transition-colors whitespace-nowrap"
                 >
                   <Share2 className="w-4 h-4 text-[#1ED760]" />
-                  Paylaş
+                  {t('common.share')}
                 </button>
                 <button
                   type="button"
@@ -467,7 +529,7 @@ export function BandInviteView({
                   className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-3 bg-[#242424] hover:bg-[#282828] text-white font-medium text-sm rounded-full border border-white/10 transition-colors whitespace-nowrap"
                 >
                   {copied ? <Check className="w-4 h-4 text-[#1ED760]" /> : <Copy className="w-4 h-4" />}
-                  {copied ? 'Kopyalandı' : 'Linki Kopyala'}
+                  {copied ? t('common.copied') : t('band.copyLinkBtn')}
                 </button>
               </div>
             </div>
@@ -479,17 +541,18 @@ export function BandInviteView({
               <div>
                 <h2 className="text-lg font-display font-bold text-white flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-[#1ED760]" />
-                  Davet Kodu ile Katıl
+                  {t('band.joinCardTitle')}
                 </h2>
                 <p className="text-xs text-[#B3B3B3] mt-1">
-                  Grup liderinin WhatsApp’tan gönderdiği kodu girerek canlı sahne ekranına bağlan.
+                  {t('band.joinCardSubtitle')}
                 </p>
               </div>
 
               {!isAuthenticated && (
                 <div className="bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl p-3.5 space-y-2.5">
                   <p className="text-xs text-white leading-relaxed">
-                    <span className="font-bold text-[#1ED760]">1. Adım:</span> Canlı gruba katılmak için önce Google hesabınla giriş yap, ardından <span className="font-semibold">Gruba Katıl</span>’a dokun.
+                    <span className="font-bold text-[#1ED760]">{t('band.joinStep1Label')}</span>{' '}
+                    {t('band.joinStep1Desc')}
                   </p>
                   <button
                     type="button"
@@ -502,7 +565,7 @@ export function BandInviteView({
                     className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] disabled:opacity-60 text-black rounded-full transition-all"
                   >
                     <LogIn className="w-4 h-4" />
-                    {authBusy ? 'Bağlanıyor...' : '1. Adım: Google ile Giriş Yap'}
+                    {authBusy ? t('band.connecting') : t('band.joinStep1Btn')}
                   </button>
                 </div>
               )}
@@ -510,7 +573,7 @@ export function BandInviteView({
               <form onSubmit={handleJoinSubmit} className="space-y-3">
                 <div>
                   <label htmlFor="join-code-input" className="block text-xs text-[#B3B3B3] mb-1">
-                    Davet Kodu *
+                    {t('band.joinCodeLabel')}
                   </label>
                   <input
                     id="join-code-input"
@@ -519,14 +582,14 @@ export function BandInviteView({
                     maxLength={16}
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="Örn: SHN-7K4M"
+                    placeholder={t('band.joinCodePlaceholder')}
                     className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm font-mono uppercase tracking-wider text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                   />
                 </div>
 
                 <div>
                   <label htmlFor="join-name-input" className="block text-xs text-[#B3B3B3] mb-1">
-                    Sahne Adın
+                    {t('band.stageNameLabel')}
                   </label>
                   <input
                     id="join-name-input"
@@ -534,14 +597,14 @@ export function BandInviteView({
                     maxLength={80}
                     value={joinName}
                     onChange={(e) => setJoinName(e.target.value)}
-                    placeholder="Örn: Deniz"
+                    placeholder={t('band.stageNamePlaceholder')}
                     className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                   />
                 </div>
 
                 <div>
                   <label htmlFor="join-instrument-select" className="block text-xs text-[#B3B3B3] mb-1">
-                    Enstrüman / Görev
+                    {t('band.instrumentRoleLabel')}
                   </label>
                   <select
                     id="join-instrument-select"
@@ -551,7 +614,7 @@ export function BandInviteView({
                   >
                     {INSTRUMENTS.map((inst) => (
                       <option key={inst} value={inst}>
-                        {inst}
+                        {getInstrumentLabel(inst, locale)}
                       </option>
                     ))}
                   </select>
@@ -575,7 +638,7 @@ export function BandInviteView({
                   disabled={joinBusy}
                   className="w-full min-h-[48px] px-4 py-2.5 bg-white hover:bg-white/90 active:scale-[0.98] disabled:opacity-60 text-black font-bold text-sm rounded-full transition-all"
                 >
-                  {joinBusy ? 'Katılınıyor...' : 'Gruba Katıl'}
+                  {joinBusy ? t('band.joining') : t('band.joinBand')}
                 </button>
               </form>
             </div>
@@ -587,14 +650,19 @@ export function BandInviteView({
           <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3 flex-wrap">
             <h2 className="text-base font-display font-bold text-white flex items-center gap-2">
               <Users className="w-4 h-4 text-[#1ED760]" />
-              Grup Kadrosu ({presence.totalCount} Müzisyen)
+              {presence.totalCount === 1
+                ? t('band.rosterTitleSingle')
+                : t('band.rosterTitle', { count: presence.totalCount })}
             </h2>
             <span
               data-testid="roster-online-summary"
               className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[#1ED760]"
             >
               <span className="w-2 h-2 rounded-full bg-[#1ED760]" aria-hidden="true" />
-              {presence.onlineCount}/{presence.totalCount} Çevrimiçi
+              {t('band.rosterOnlineSummary', {
+                online: presence.onlineCount,
+                total: presence.totalCount,
+              })}
             </span>
           </div>
 
@@ -610,7 +678,7 @@ export function BandInviteView({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative w-10 h-10 rounded-full bg-[#242424] border border-white/10 flex items-center justify-center text-xs font-display font-bold text-[#1ED760] shrink-0">
-                      {member.displayName.slice(0, 2).toUpperCase()}
+                      {member.displayName.slice(0, 2).toLocaleUpperCase(locale)}
                       <span
                         title={member.statusLabel}
                         className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#181818] ${
@@ -626,10 +694,10 @@ export function BandInviteView({
                       <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-xs text-[#B3B3B3]">
                         <span className={member.role === 'leader' ? 'text-[#FFA42B] font-medium inline-flex items-center gap-1' : ''}>
                           {member.role === 'leader' && <Shield className="w-3 h-3" />}
-                          {member.role === 'leader' ? 'Kurucu / Lider' : 'Ekip Üyesi'}
+                          {member.role === 'leader' ? t('stage.roleLeader') : t('stage.roleMember')}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>{member.instrument}</span>
+                        <span>{getInstrumentLabel(member.instrument, locale)}</span>
                         <span aria-hidden="true">·</span>
                         <span className={member.online ? 'text-[#1ED760] font-medium' : 'text-[#6A6A6A]'}>
                           {member.statusLabel}
@@ -643,12 +711,12 @@ export function BandInviteView({
                       <select
                         value={member.instrument}
                         onChange={(e) => onUpdateMemberInstrument(member.uid, e.target.value)}
-                        aria-label={`${member.displayName} enstrümanı`}
+                        aria-label={t('band.memberInstrumentAria', { name: member.displayName })}
                         className="min-h-[40px] bg-[#121212] border border-white/10 rounded-full px-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#1DB954]"
                       >
                         {INSTRUMENTS.map((inst) => (
                           <option key={inst} value={inst}>
-                            {inst}
+                            {getInstrumentLabel(inst, locale)}
                           </option>
                         ))}
                       </select>
@@ -661,7 +729,7 @@ export function BandInviteView({
                           void triggerHaptic('warning');
                           onRemoveMember(member.uid);
                         }}
-                        aria-label={`${member.displayName} üyesini gruptan çıkar`}
+                        aria-label={t('band.removeMemberAria', { name: member.displayName })}
                         className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />

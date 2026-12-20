@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/types';
 import type { Setlist, Song } from '../types';
 import {
   calculateSetlistStats,
@@ -20,17 +21,24 @@ export function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function formatPlainTextSetlist(params: {
-  bandName: string;
-  setlist: Setlist;
-  songsById: Record<string, Song>;
-}): string {
+export function formatPlainTextSetlist(
+  params: {
+    bandName: string;
+    setlist: Setlist;
+    songsById: Record<string, Song>;
+    locale?: Locale;
+  },
+  locale?: Locale,
+): string {
   const { bandName, setlist, songsById } = params;
+  const loc: Locale = params.locale ?? locale ?? 'tr';
+  const isEn = loc === 'en';
   const stats = calculateSetlistStats(setlist.items, songsById);
+  const songWord = isEn ? (stats.songCount === 1 ? 'song' : 'songs') : 'şarkı';
   const metaParts = [
-    setlist.venue ? `Mekan: ${setlist.venue}` : '',
-    setlist.date ? `Tarih: ${setlist.date}` : '',
-    `${stats.songCount} şarkı · ${formatSetlistTotalDuration(stats.totalSeconds)}`,
+    setlist.venue ? `${isEn ? 'Venue' : 'Mekan'}: ${setlist.venue}` : '',
+    setlist.date ? `${isEn ? 'Date' : 'Tarih'}: ${setlist.date}` : '',
+    `${stats.songCount} ${songWord} · ${formatSetlistTotalDuration(stats.totalSeconds, loc)}`,
   ].filter(Boolean);
 
   const lines: string[] = [
@@ -43,7 +51,7 @@ export function formatPlainTextSetlist(params: {
   for (const item of setlist.items) {
     if (item.type === 'break') {
       const breakNote = item.note ? ` (${item.note})` : '';
-      lines.push(`--- ${item.label} · ${formatDuration(item.durationSec)}${breakNote} ---`);
+      lines.push(`--- ${item.label} · ${formatDuration(item.durationSec, loc)}${breakNote} ---`);
       continue;
     }
 
@@ -51,25 +59,31 @@ export function formatPlainTextSetlist(params: {
     const song = songsById[item.songId];
     const num = String(songIndex).padStart(2, '0');
     if (!song) {
-      lines.push(`${num}. Silinmiş Şarkı`);
+      lines.push(`${num}. ${isEn ? 'Deleted Song' : 'Silinmiş Şarkı'}`);
       continue;
     }
-    const capoStr = song.capo > 0 ? ` · Kapo ${song.capo}` : '';
+    const capoStr = song.capo > 0 ? ` · ${isEn ? 'Capo' : 'Kapo'} ${song.capo}` : '';
     const noteStr = item.note ? ` — ${item.note}` : '';
     lines.push(
-      `${num}. ${song.title} (${song.key} · ${song.bpm} BPM · ${formatDuration(song.durationSec)}${capoStr})${noteStr}`,
+      `${num}. ${song.title} (${song.key} · ${song.bpm} BPM · ${formatDuration(song.durationSec, loc)}${capoStr})${noteStr}`,
     );
   }
 
   return lines.join('\n');
 }
 
-export function buildPrintableSetlistHtml(params: {
-  bandName: string;
-  setlist: Setlist;
-  songsById: Record<string, Song>;
-}): string {
+export function buildPrintableSetlistHtml(
+  params: {
+    bandName: string;
+    setlist: Setlist;
+    songsById: Record<string, Song>;
+    locale?: Locale;
+  },
+  locale?: Locale,
+): string {
   const { bandName, setlist, songsById } = params;
+  const loc: Locale = params.locale ?? locale ?? 'tr';
+  const isEn = loc === 'en';
   const stats = calculateSetlistStats(setlist.items, songsById);
 
   let songNumber = 0;
@@ -83,7 +97,7 @@ export function buildPrintableSetlistHtml(params: {
           <tr class="break-row">
             <td colspan="4">
               <div class="break-box">
-                <span>☕ ${escapeHtml(item.label)} (${escapeHtml(formatDuration(item.durationSec))})</span>
+                <span>☕ ${escapeHtml(item.label)} (${escapeHtml(formatDuration(item.durationSec, loc))})</span>
                 ${noteHtml}
               </div>
             </td>
@@ -92,14 +106,15 @@ export function buildPrintableSetlistHtml(params: {
 
       songNumber += 1;
       const song = songsById[item.songId];
-      const title = song ? song.title : 'Silinmiş Şarkı';
+      const title = song ? song.title : isEn ? 'Deleted Song' : 'Silinmiş Şarkı';
       const artist = song ? song.artist : '';
       const key = song ? song.key : '-';
       const bpm = song ? `${song.bpm} BPM` : '-';
-      const dur = formatDuration(song ? song.durationSec : item.durationSec);
-      const capoBadge = song && song.capo > 0 ? ` · Kapo ${song.capo}` : '';
+      const dur = formatDuration(song ? song.durationSec : item.durationSec, loc);
+      const capoBadge =
+        song && song.capo > 0 ? ` · ${isEn ? 'Capo' : 'Kapo'} ${song.capo}` : '';
       const noteLine = item.note
-        ? `<div class="transition-note">Not: ${escapeHtml(item.note)}</div>`
+        ? `<div class="transition-note">${isEn ? 'Note' : 'Not'}: ${escapeHtml(item.note)}</div>`
         : '';
 
       return `
@@ -116,18 +131,19 @@ export function buildPrintableSetlistHtml(params: {
     })
     .join('');
 
+  const songWordTitle = isEn ? (stats.songCount === 1 ? 'Song' : 'Songs') : 'Şarkı';
   const metaBits = [
     setlist.venue ? escapeHtml(setlist.venue) : '',
     setlist.date ? escapeHtml(setlist.date) : '',
-    `${stats.songCount} Şarkı`,
-    escapeHtml(formatSetlistTotalDuration(stats.totalSeconds)),
-    stats.averageBpm > 0 ? `Ort. ${stats.averageBpm} BPM` : '',
+    `${stats.songCount} ${songWordTitle}`,
+    escapeHtml(formatSetlistTotalDuration(stats.totalSeconds, loc)),
+    stats.averageBpm > 0 ? `${isEn ? 'Avg.' : 'Ort.'} ${stats.averageBpm} BPM` : '',
   ]
     .filter(Boolean)
     .join(' · ');
 
   return `<!doctype html>
-<html lang="tr">
+<html lang="${loc}">
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(bandName)} — ${escapeHtml(setlist.name)}</title>
@@ -270,7 +286,7 @@ export function buildPrintableSetlistHtml(params: {
 <body>
   <div class="header">
     <div>
-      <div class="band-name">${escapeHtml(bandName)} · Sahne Kağıdı</div>
+      <div class="band-name">${escapeHtml(bandName)} · ${isEn ? 'Stage Sheet' : 'Sahne Kağıdı'}</div>
       <h1>${escapeHtml(setlist.name)}</h1>
       <div class="meta">${metaBits}</div>
     </div>
@@ -281,10 +297,10 @@ export function buildPrintableSetlistHtml(params: {
   </div>
   <table>
     <tbody>
-      ${rowsHtml || '<tr><td colspan="4">Bu setlistte henüz şarkı yok.</td></tr>'}
+      ${rowsHtml || `<tr><td colspan="4">${isEn ? 'No songs in this setlist yet.' : 'Bu setlistte henüz şarkı yok.'}</td></tr>`}
     </tbody>
   </table>
-  <div class="footer">${PRINT_LOGO_SVG}<span>GrooveOn (SahneAkışı) ile oluşturuldu</span></div>
+  <div class="footer">${PRINT_LOGO_SVG}<span>${isEn ? 'Created with GrooveOn' : 'GrooveOn (SahneAkışı) ile oluşturuldu'}</span></div>
 </body>
 </html>`;
 }

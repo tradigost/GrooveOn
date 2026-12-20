@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/types';
 import { DEFAULT_PUBLIC_APP_URL } from '../theme/tokens';
 import type { Song } from '../types';
 import { extractChordLinePlacements, formatDuration } from './musicTheory';
@@ -55,9 +56,10 @@ function toCompactSong(song: Song): CompactSongPayload {
   };
 }
 
-export function sanitizeImportedSong(raw: unknown): Song | null {
+export function sanitizeImportedSong(raw: unknown, locale: Locale = 'tr'): Song | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
+  const isEn = locale === 'en';
 
   const rawTitle = obj.title ?? obj.t;
   const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 120) : '';
@@ -67,7 +69,9 @@ export function sanitizeImportedSong(raw: unknown): Song | null {
   const artist =
     typeof rawArtist === 'string' && rawArtist.trim()
       ? rawArtist.trim().slice(0, 100)
-      : 'Bilinmeyen Sanatçı';
+      : isEn
+        ? 'Unknown Artist'
+        : 'Bilinmeyen Sanatçı';
 
   const rawKey = obj.key ?? obj.k;
   const key =
@@ -87,6 +91,7 @@ export function sanitizeImportedSong(raw: unknown): Song | null {
   const capo = Number.isFinite(rawCapo) ? Math.min(12, Math.max(0, Math.round(rawCapo))) : 0;
 
   const rawCat = obj.category ?? obj.c;
+  // Keep canonical SONG_CATEGORIES value so Firestore & repertoire category filters work across locales
   const category =
     typeof rawCat === 'string' && rawCat.trim()
       ? rawCat.trim().slice(0, 40)
@@ -166,12 +171,14 @@ export function buildRepertoireShareLink(
   origin: string,
   bandName: string,
   songs: Song[],
+  locale: Locale = 'tr',
 ): { url: string | null; tooLong: boolean } {
   const cleanOrigin = (origin || DEFAULT_PUBLIC_APP_URL).replace(/\/+$/, '');
+  const fallbackName = locale === 'en' ? 'GrooveOn Repertoire' : 'GrooveOn Repertuarı';
   const envelope: RepertoireShareEnvelope = {
     v: 1,
     kind: 'repertoire',
-    bandName: bandName.trim().slice(0, 80) || 'GrooveOn Repertuarı',
+    bandName: bandName.trim().slice(0, 80) || fallbackName,
     songs: songs.map(toCompactSong),
   };
   const encoded = encodeSharePayload(envelope);
@@ -184,7 +191,10 @@ export function buildRepertoireShareLink(
   };
 }
 
-export function extractSharedImportFromUrl(rawUrl: string): ImportedSongBundle | null {
+export function extractSharedImportFromUrl(
+  rawUrl: string,
+  locale: Locale = 'tr',
+): ImportedSongBundle | null {
   if (!rawUrl || !rawUrl.trim()) return null;
   try {
     const parsed = new URL(rawUrl.trim(), DEFAULT_PUBLIC_APP_URL);
@@ -194,7 +204,7 @@ export function extractSharedImportFromUrl(rawUrl: string): ImportedSongBundle |
       if (!decoded) return null;
       const candidate =
         decoded.kind === 'song' && decoded.song ? decoded.song : decoded;
-      const sanitized = sanitizeImportedSong(candidate);
+      const sanitized = sanitizeImportedSong(candidate, locale);
       return sanitized ? { kind: 'song', songs: [sanitized] } : null;
     }
 
@@ -203,7 +213,7 @@ export function extractSharedImportFromUrl(rawUrl: string): ImportedSongBundle |
       const decoded = decodeSharePayload<Record<string, unknown>>(repParam);
       if (!decoded || !Array.isArray(decoded.songs)) return null;
       const songs = decoded.songs
-        .map(sanitizeImportedSong)
+        .map((item) => sanitizeImportedSong(item, locale))
         .filter((s): s is Song => s !== null);
       if (songs.length === 0) return null;
       return {
@@ -218,13 +228,26 @@ export function extractSharedImportFromUrl(rawUrl: string): ImportedSongBundle |
   return null;
 }
 
-export function formatSongShareText(song: Song, shareUrl?: string | null): string {
+export function formatSongShareText(
+  song: Song,
+  shareUrl?: string | null,
+  locale: Locale = 'tr',
+): string {
+  const isEn = locale === 'en';
   const header = `🎵 ${song.title} — ${song.artist}`;
-  const meta = `Ton: ${song.key} · ${song.bpm} BPM · ${formatDuration(song.durationSec)}${
-    song.capo > 0 ? ` · Kapo ${song.capo}` : ''
+  const keyLabel = isEn ? 'Key' : 'Ton';
+  const capoLabel = isEn ? 'Capo' : 'Kapo';
+  const meta = `${keyLabel}: ${song.key} · ${song.bpm} BPM · ${formatDuration(song.durationSec, locale)}${
+    song.capo > 0 ? ` · ${capoLabel} ${song.capo}` : ''
   }`;
-  const notes = song.stageNotes ? `\nSahne Notu: ${song.stageNotes}` : '';
-  const linkLine = shareUrl ? `\n\n📲 GrooveOn'a Tek Tıkla Ekle:\n${shareUrl}` : '';
+  const notes = song.stageNotes
+    ? `\n${isEn ? 'Stage Note' : 'Sahne Notu'}: ${song.stageNotes}`
+    : '';
+  const linkLine = shareUrl
+    ? isEn
+      ? `\n\n📲 One-tap add to GrooveOn:\n${shareUrl}`
+      : `\n\n📲 GrooveOn'a Tek Tıkla Ekle:\n${shareUrl}`
+    : '';
   return `${header}\n${meta}${notes}\n\n${song.content}${linkLine}`;
 }
 
@@ -232,14 +255,23 @@ export function formatRepertoireShareText(
   bandName: string,
   songs: Song[],
   shareUrl?: string | null,
+  locale: Locale = 'tr',
 ): string {
-  const cleanName = bandName.trim() || 'GrooveOn Grubu';
+  const isEn = locale === 'en';
+  const cleanName = bandName.trim() || (isEn ? 'GrooveOn Band' : 'GrooveOn Grubu');
   const lines = songs.map(
     (s, idx) =>
-      `${idx + 1}. ${s.title} — ${s.artist} (${s.key} · ${s.bpm} BPM · ${formatDuration(s.durationSec)})`,
+      `${idx + 1}. ${s.title} — ${s.artist} (${s.key} · ${s.bpm} BPM · ${formatDuration(s.durationSec, locale)})`,
   );
-  const linkLine = shareUrl ? `\n\n📲 Repertuarı GrooveOn'a Ekle:\n${shareUrl}` : '';
-  return `🎸 ${cleanName} — Repertuar (${songs.length} Şarkı)\n\n${lines.join('\n')}${linkLine}`;
+  const linkLine = shareUrl
+    ? isEn
+      ? `\n\n📲 Add Repertoire to GrooveOn:\n${shareUrl}`
+      : `\n\n📲 Repertuarı GrooveOn'a Ekle:\n${shareUrl}`
+    : '';
+  const header = isEn
+    ? `🎸 ${cleanName} — Repertoire (${songs.length} ${songs.length === 1 ? 'Song' : 'Songs'})`
+    : `🎸 ${cleanName} — Repertuar (${songs.length} Şarkı)`;
+  return `${header}\n\n${lines.join('\n')}${linkLine}`;
 }
 
 export function serializeSongsExportJson(bandName: string, songs: Song[]): string {
@@ -265,9 +297,13 @@ export function serializeSongsExportJson(bandName: string, songs: Song[]): strin
   );
 }
 
-export function parseImportedTextOrJson(input: string): ImportedSongBundle | null {
+export function parseImportedTextOrJson(
+  input: string,
+  locale: Locale = 'tr',
+): ImportedSongBundle | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
+  const isEn = locale === 'en';
 
   // 1. GrooveOn share URL
   if (
@@ -276,7 +312,7 @@ export function parseImportedTextOrJson(input: string): ImportedSongBundle | nul
     trimmed.includes('importRepertoire=')
   ) {
     const urlMatch = trimmed.match(/(https?:\/\/\S+|\/\?\S+|\?\S+)/);
-    const extracted = extractSharedImportFromUrl(urlMatch ? urlMatch[1] : trimmed);
+    const extracted = extractSharedImportFromUrl(urlMatch ? urlMatch[1] : trimmed, locale);
     if (extracted) return extracted;
   }
 
@@ -285,13 +321,15 @@ export function parseImportedTextOrJson(input: string): ImportedSongBundle | nul
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       if (Array.isArray(parsed)) {
-        const songs = parsed.map(sanitizeImportedSong).filter((s): s is Song => s !== null);
+        const songs = parsed
+          .map((item) => sanitizeImportedSong(item, locale))
+          .filter((s): s is Song => s !== null);
         if (songs.length > 0) return { kind: 'repertoire', songs };
       } else if (parsed && typeof parsed === 'object') {
         const obj = parsed as Record<string, unknown>;
         if (Array.isArray(obj.songs)) {
           const songs = obj.songs
-            .map(sanitizeImportedSong)
+            .map((item) => sanitizeImportedSong(item, locale))
             .filter((s): s is Song => s !== null);
           if (songs.length > 0) {
             return {
@@ -301,7 +339,7 @@ export function parseImportedTextOrJson(input: string): ImportedSongBundle | nul
             };
           }
         }
-        const single = sanitizeImportedSong(obj.song ?? obj);
+        const single = sanitizeImportedSong(obj.song ?? obj, locale);
         if (single) return { kind: 'song', songs: [single] };
       }
     } catch {
@@ -325,17 +363,20 @@ export function parseImportedTextOrJson(input: string): ImportedSongBundle | nul
   const candidateTitle = firstPlain
     ? firstPlain.replace(/\*\*|\{[^:]+:|\}/g, '').trim().slice(0, 60)
     : '';
-  const sanitized = sanitizeImportedSong({
-    title: candidateTitle || 'Paylaşılan Şarkı',
-    artist: 'Paylaşılan',
-    key: 'Am',
-    bpm: 110,
-    durationSec: 210,
-    capo: 0,
-    category: 'Türkçe Rock',
-    stageNotes: '',
-    content: trimmed,
-  });
+  const sanitized = sanitizeImportedSong(
+    {
+      title: candidateTitle || (isEn ? 'Shared Song' : 'Paylaşılan Şarkı'),
+      artist: isEn ? 'Shared' : 'Paylaşılan',
+      key: 'Am',
+      bpm: 110,
+      durationSec: 210,
+      capo: 0,
+      category: 'Türkçe Rock',
+      stageNotes: '',
+      content: trimmed,
+    },
+    locale,
+  );
 
   return sanitized ? { kind: 'chordpro', songs: [sanitized] } : null;
 }

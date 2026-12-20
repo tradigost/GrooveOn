@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n/types';
 import type {
   ParsedLine,
   ParsedChordToken,
@@ -116,13 +117,16 @@ export function transposeKey(key: string, semitones: number): string {
  */
 export function parsePauseDirective(
   trimmedLine: string,
+  locale: Locale = 'tr',
 ): { durationSec: number; label: string } | null {
+  const defaultPauseLabel = locale === 'en' ? 'Solo / Pause' : 'Solo / Duruş';
+
   const braceMatch = trimmedLine.match(
     /^\{\s*(?:pause|dur|duru[sş]|solo)\s*:\s*(\d{1,3})\s*(?:s|sn|sec)?(?:\s*\|\s*(.+?))?\s*\}$/i,
   );
   if (braceMatch) {
     const sec = Math.min(300, Math.max(1, parseInt(braceMatch[1], 10)));
-    const label = braceMatch[2]?.trim() || 'Solo / Duruş';
+    const label = braceMatch[2]?.trim() || defaultPauseLabel;
     return { durationSec: sec, label };
   }
 
@@ -132,7 +136,7 @@ export function parsePauseDirective(
   if (bracketMatch) {
     const kind = bracketMatch[1].toLowerCase();
     const sec = Math.min(300, Math.max(1, parseInt(bracketMatch[2], 10)));
-    const defaultLabel = kind === 'solo' ? 'Solo' : 'Solo / Duruş';
+    const defaultLabel = kind === 'solo' ? 'Solo' : defaultPauseLabel;
     const label = bracketMatch[3]?.trim() || defaultLabel;
     return { durationSec: sec, label };
   }
@@ -686,7 +690,11 @@ export function transposeChordProContent(content: string, semitones: number): st
  * Parses ChordPro-style content (plus chord-over-lyric lines) into structured lines with
  * transposed chords, styled text (`**bold**`, `{color:text}`), and solo/pause directives.
  */
-export function parseChordPro(content: string, transposeSemitones = 0): ParsedLine[] {
+export function parseChordPro(
+  content: string,
+  transposeSemitones = 0,
+  locale: Locale = 'tr',
+): ParsedLine[] {
   if (!content.trim()) return [];
 
   const rawLines = content.replace(/\r\n/g, '\n').split('\n');
@@ -721,7 +729,7 @@ export function parseChordPro(content: string, transposeSemitones = 0): ParsedLi
     }
 
     // Adjustable solo / pause hold directive
-    const pause = parsePauseDirective(trimmed);
+    const pause = parsePauseDirective(trimmed, locale);
     if (pause) {
       parsed.push({
         type: 'pause',
@@ -793,31 +801,35 @@ export function parseChordPro(content: string, transposeSemitones = 0): ParsedLi
 }
 
 /**
- * Formats seconds into mm:ss (e.g., 215 -> "3:35") or hh:mm:ss when >= 1 hour.
+ * Formats seconds into mm:ss (e.g., 215 -> "3:35") or localized hours/minutes when >= 1 hour.
  */
-export function formatDuration(totalSeconds: number): string {
+export function formatDuration(totalSeconds: number, locale: Locale = 'tr'): string {
   const safe = Math.max(0, Math.round(totalSeconds));
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
   const seconds = safe % 60;
 
   if (hours > 0) {
-    return `${hours} sa ${minutes} dk`;
+    return locale === 'en' ? `${hours}h ${minutes}m` : `${hours} sa ${minutes} dk`;
   }
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 /**
- * Formats total gig duration for setlist headers (e.g., "42 dk" or "1 sa 15 dk").
+ * Formats total gig duration for setlist headers (e.g., "42 dk" / "42m" or "1 sa 15 dk" / "1h 15m").
  */
-export function formatSetlistTotalDuration(totalSeconds: number): string {
+export function formatSetlistTotalDuration(totalSeconds: number, locale: Locale = 'tr'): string {
   const safe = Math.max(0, Math.round(totalSeconds));
   const totalMinutes = Math.round(safe / 60);
+  const isEn = locale === 'en';
   if (totalMinutes < 60) {
-    return `${totalMinutes} dk`;
+    return isEn ? `${totalMinutes} min` : `${totalMinutes} dk`;
   }
   const hours = Math.floor(totalMinutes / 60);
   const mins = totalMinutes % 60;
+  if (isEn) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
   return mins > 0 ? `${hours} sa ${mins} dk` : `${hours} sa`;
 }
 
@@ -974,21 +986,33 @@ export function isValidInviteCode(code: string): boolean {
 /**
  * Builds the direct join URL and WhatsApp deep link (`https://wa.me/?text=...`) for band invitations.
  */
-export function buildWhatsAppInvite(params: {
-  origin: string;
-  bandName: string;
-  leaderName: string;
-  inviteCode: string;
-}): { joinUrl: string; whatsappUrl: string; messageText: string } {
+export function buildWhatsAppInvite(
+  params: {
+    origin: string;
+    bandName: string;
+    leaderName: string;
+    inviteCode: string;
+    locale?: Locale;
+  },
+  locale?: Locale,
+): { joinUrl: string; whatsappUrl: string; messageText: string } {
   const cleanOrigin = params.origin.replace(/\/+$/, '');
   const code = normalizeInviteCode(params.inviteCode);
   const joinUrl = `${cleanOrigin}/?join=${encodeURIComponent(code)}`;
+  const loc: Locale = params.locale ?? locale ?? 'tr';
+
   const messageText =
-    `🎸 ${params.bandName} — Canlı Sahne Daveti\n\n` +
-    `${params.leaderName} seni SahneAkışı canlı repertuar odasına davet etti.\n` +
-    `Sahnede çalan şarkıyı, akorları ve kayan sözleri anlık takip etmek için tıkla:\n\n` +
-    `🔗 Katıl: ${joinUrl}\n` +
-    `🔑 Davet Kodu: ${code}`;
+    loc === 'en'
+      ? `🎸 ${params.bandName} — Live Stage Invite\n\n` +
+        `${params.leaderName} invited you to the GrooveOn live repertoire room.\n` +
+        `Tap to follow the active song, chords, and auto-scrolling lyrics in real time:\n\n` +
+        `🔗 Join: ${joinUrl}\n` +
+        `🔑 Invite Code: ${code}`
+      : `🎸 ${params.bandName} — Canlı Sahne Daveti\n\n` +
+        `${params.leaderName} seni GrooveOn canlı repertuar odasına davet etti.\n` +
+        `Sahnede çalan şarkıyı, akorları ve kayan sözleri anlık takip etmek için tıkla:\n\n` +
+        `🔗 Katıl: ${joinUrl}\n` +
+        `🔑 Davet Kodu: ${code}`;
 
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(messageText)}`;
   return { joinUrl, whatsappUrl, messageText };
@@ -1015,7 +1039,7 @@ export function calculateTapBpm(tapTimestamps: number[]): number | null {
 }
 
 /**
- * Parses duration input (`3:45`, `3.45`, `3 dk 45 sn`, `4 dk`, `225 sn`, or `225`) into seconds.
+ * Parses duration input (`3:45`, `3.45`, `3 dk 45 sn`, `3 min 45 sec`, `4 dk`, `4 min`, `225 sec`, or `225`) into seconds.
  */
 export function parseDurationInput(input: string): number {
   const clean = input.trim();
@@ -1037,11 +1061,19 @@ export function parseDurationInput(input: string): number {
     return Math.max(10, Math.min(3600, mins * 60 + Math.min(59, Math.max(0, secs))));
   }
 
-  const trMatch = clean.match(/^(\d{1,2})\s*(?:dk|m)\s*(?:(\d{1,2})\s*(?:sn|s)?)?$/i);
-  if (trMatch) {
-    const mins = parseInt(trMatch[1], 10);
-    const secs = trMatch[2] ? parseInt(trMatch[2], 10) : 0;
+  const unitMatch = clean.match(
+    /^(\d{1,2})\s*(?:dk|min|m)\s*(?:(\d{1,2})\s*(?:sn|sec|s)?)?$/i,
+  );
+  if (unitMatch) {
+    const mins = parseInt(unitMatch[1], 10);
+    const secs = unitMatch[2] ? parseInt(unitMatch[2], 10) : 0;
     return Math.max(10, Math.min(3600, mins * 60 + Math.min(59, Math.max(0, secs))));
+  }
+
+  const secOnlyMatch = clean.match(/^(\d{1,4})\s*(?:sn|sec|s)$/i);
+  if (secOnlyMatch) {
+    const secs = parseInt(secOnlyMatch[1], 10);
+    return Math.max(10, Math.min(3600, secs));
   }
 
   const numeric = parseInt(clean, 10);

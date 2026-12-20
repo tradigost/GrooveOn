@@ -2,9 +2,11 @@ import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { BookOpen, ListPlus, Pencil, Play, Plus, Search, Share2, Trash2 } from 'lucide-react';
 import { SONG_CATEGORIES, type BandRole, type Setlist, type Song } from '../types';
 import { formatDuration } from '../utils/musicTheory';
-import { PUBLIC_DOMAIN_EXAMPLE_SONG } from '../data/songTemplates';
+import { getPublicDomainExampleSong } from '../data/songTemplates';
 import { triggerHaptic } from '../services/nativeBridge';
 import { GrooveOnLogo } from './GrooveOnLogo';
+import { useI18n } from '../i18n';
+import { getCategoryLabel } from '../i18n/domain';
 
 const SongEditorModal = lazy(() =>
   import('./SongEditorModal').then((m) => ({ default: m.SongEditorModal })),
@@ -15,6 +17,8 @@ const SongFormatGuideModal = lazy(() =>
 const ShareModal = lazy(() =>
   import('./ShareModal').then((m) => ({ default: m.ShareModal })),
 );
+
+const ALL_CATEGORIES = 'ALL';
 
 interface RepertoireViewProps {
   bandName: string;
@@ -39,9 +43,10 @@ export function RepertoireView({
   onAddSongToActiveSetlist,
   onPlaySongNow,
 }: RepertoireViewProps) {
+  const { locale, t } = useI18n();
   const isLeader = effectiveRole === 'leader';
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('Tümü');
+  const [selectedCategory, setSelectedCategory] = useState<string>(ALL_CATEGORIES);
   const [sortBy, setSortBy] = useState<'title' | 'bpm' | 'key'>('title');
   const [editingSong, setEditingSong] = useState<Song | null | undefined>(undefined); // undefined = closed, null = new
   const [guideOpen, setGuideOpen] = useState(false);
@@ -50,24 +55,24 @@ export function RepertoireView({
   const [addedFeedbackId, setAddedFeedbackId] = useState<string | null>(null);
 
   const filteredSongs = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim().toLocaleLowerCase(locale);
     return songs
       .filter((song) => {
-        if (selectedCategory !== 'Tümü' && song.category !== selectedCategory) return false;
+        if (selectedCategory !== ALL_CATEGORIES && song.category !== selectedCategory) return false;
         if (!q) return true;
         return (
-          song.title.toLowerCase().includes(q) ||
-          song.artist.toLowerCase().includes(q) ||
-          song.key.toLowerCase().includes(q) ||
-          song.stageNotes.toLowerCase().includes(q)
+          song.title.toLocaleLowerCase(locale).includes(q) ||
+          song.artist.toLocaleLowerCase(locale).includes(q) ||
+          song.key.toLocaleLowerCase(locale).includes(q) ||
+          song.stageNotes.toLocaleLowerCase(locale).includes(q)
         );
       })
       .sort((a, b) => {
         if (sortBy === 'bpm') return b.bpm - a.bpm;
         if (sortBy === 'key') return a.key.localeCompare(b.key);
-        return a.title.localeCompare(b.title, 'tr');
+        return a.title.localeCompare(b.title, locale);
       });
-  }, [songs, searchQuery, selectedCategory, sortBy]);
+  }, [songs, searchQuery, selectedCategory, sortBy, locale]);
 
   function handleQuickAddToSetlist(song: Song) {
     void triggerHaptic('light');
@@ -85,10 +90,12 @@ export function RepertoireView({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-white/8">
           <div>
             <h1 className="text-2xl lg:text-3xl font-display font-bold text-white tracking-tight">
-              Grup Repertuarı
+              {t('repertoire.title')}
             </h1>
             <p className="text-sm text-[#B3B3B3] mt-1">
-              {songs.length} şarkı kayıtlı · Söz, akor, ton ve BPM bilgilerini tek merkezden yönet.
+              {songs.length === 1
+                ? t('repertoire.subtitleSingle')
+                : t('repertoire.subtitle', { count: songs.length })}
             </p>
           </div>
           <div className="flex items-center gap-2.5 flex-wrap shrink-0">
@@ -102,7 +109,7 @@ export function RepertoireView({
               className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 bg-[#242424] hover:bg-[#282828] text-white border border-white/10 font-semibold text-sm rounded-full transition-colors whitespace-nowrap shrink-0"
             >
               <Share2 className="w-4 h-4 text-[#1ED760]" />
-              Paylaş / Aktar
+              {t('repertoire.shareRepertoire')}
             </button>
             <button
               type="button"
@@ -114,7 +121,7 @@ export function RepertoireView({
               className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 bg-[#242424] hover:bg-[#282828] text-white border border-white/10 font-semibold text-sm rounded-full transition-colors whitespace-nowrap shrink-0"
             >
               <BookOpen className="w-4 h-4 text-[#1ED760]" />
-              Şablon &amp; Rehber
+              {t('repertoire.formatGuide')}
             </button>
             {isLeader ? (
               <button
@@ -127,11 +134,11 @@ export function RepertoireView({
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                Yeni Şarkı Ekle
+                {t('repertoire.addSong')}
               </button>
             ) : (
               <p className="text-xs text-[#B3B3B3]">
-                Repertuar düzenleme yetkisi grup kurucusundadır.
+                {t('repertoire.leaderOnlyHint')}
               </p>
             )}
           </div>
@@ -146,8 +153,8 @@ export function RepertoireView({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Şarkı, sanatçı, ton veya sahne notu ara..."
-                aria-label="Repertuarda ara"
+                placeholder={t('repertoire.searchPlaceholder')}
+                aria-label={t('repertoire.searchAria')}
                 className="w-full min-h-[44px] bg-[#242424] border border-transparent focus:border-[#1DB954] rounded-full pl-11 pr-4 py-2.5 text-sm text-white placeholder:text-[#B3B3B3] focus:outline-none transition-colors"
               />
             </div>
@@ -155,12 +162,12 @@ export function RepertoireView({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'title' | 'bpm' | 'key')}
-              aria-label="Sıralama ölçütü"
+              aria-label={t('repertoire.sortAria')}
               className="min-h-[44px] bg-[#181818] border border-white/10 rounded-full px-4 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#1DB954]"
             >
-              <option value="title">Sırala: Alfabetik</option>
-              <option value="bpm">Sırala: Tempo (BPM)</option>
-              <option value="key">Sırala: Ton</option>
+              <option value="title">{t('repertoire.sortTitle')}</option>
+              <option value="bpm">{t('repertoire.sortBpm')}</option>
+              <option value="key">{t('repertoire.sortKey')}</option>
             </select>
           </div>
 
@@ -168,10 +175,12 @@ export function RepertoireView({
           <div
             className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
             role="group"
-            aria-label="Tarz filtresi"
+            aria-label={t('repertoire.categoryFilterAria')}
           >
-            {['Tümü', ...SONG_CATEGORIES].map((cat) => {
+            {[ALL_CATEGORIES, ...SONG_CATEGORIES].map((cat) => {
               const active = selectedCategory === cat;
+              const label =
+                cat === ALL_CATEGORIES ? t('repertoire.categoryAll') : getCategoryLabel(cat, locale);
               return (
                 <button
                   key={cat}
@@ -186,7 +195,7 @@ export function RepertoireView({
                       : 'bg-[#282828] text-white hover:bg-[#333333]'
                   }`}
                 >
-                  {cat}
+                  {label}
                 </button>
               );
             })}
@@ -197,9 +206,11 @@ export function RepertoireView({
         {filteredSongs.length === 0 ? (
           <div className="bg-[#181818] border border-white/8 rounded-2xl p-10 sm:p-12 text-center space-y-3">
             <GrooveOnLogo variant="mono-muted" className="w-11 h-11 mx-auto" />
-            <h2 className="text-base font-display font-semibold text-white">Eşleşen şarkı bulunamadı</h2>
+            <h2 className="text-base font-display font-semibold text-white">
+              {t('repertoire.emptyTitle')}
+            </h2>
             <p className="text-sm text-[#B3B3B3]">
-              Arama filtresini temizleyin veya repertuara yeni bir şarkı ekleyin.
+              {t('repertoire.empty')}
             </p>
             {isLeader && (
               <button
@@ -208,7 +219,7 @@ export function RepertoireView({
                 className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-sm rounded-full"
               >
                 <Plus className="w-4 h-4" />
-                İlk Şarkıyı Ekle
+                {t('repertoire.addFirstSong')}
               </button>
             )}
           </div>
@@ -234,15 +245,19 @@ export function RepertoireView({
                     <span aria-hidden="true">·</span>
                     <span>{song.bpm} BPM</span>
                     <span aria-hidden="true">·</span>
-                    <span>{formatDuration(song.durationSec)}</span>
+                    <span>{formatDuration(song.durationSec, locale)}</span>
                     {song.capo > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-[#FFA42B]">Kapo {song.capo}</span>
+                        <span className="text-[#FFA42B]">
+                          {t('common.capo')} {song.capo}
+                        </span>
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span className="font-sans text-[#6A6A6A]">{song.category}</span>
+                    <span className="font-sans text-[#6A6A6A]">
+                      {getCategoryLabel(song.category, locale)}
+                    </span>
                   </div>
 
                   {song.stageNotes && (
@@ -259,11 +274,11 @@ export function RepertoireView({
                         void triggerHaptic('medium');
                         onPlaySongNow(song);
                       }}
-                      aria-label={`${song.title} parçasını sahnede şimdi çal`}
+                      aria-label={t('repertoire.playNowAria', { title: song.title })}
                       className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-bold text-black bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] rounded-full transition-all whitespace-nowrap"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
-                      Sahnede Aç
+                      {t('repertoire.openOnStage')}
                     </button>
                   )}
 
@@ -271,7 +286,7 @@ export function RepertoireView({
                     <button
                       type="button"
                       onClick={() => handleQuickAddToSetlist(song)}
-                      aria-label={`${song.title} parçasını aktif setliste ekle`}
+                      aria-label={t('repertoire.addToSetlistAria', { title: song.title })}
                       className={`inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap ${
                         addedFeedbackId === song.id
                           ? 'bg-[#1DB954]/15 border-[#1DB954]/40 text-[#1ED760]'
@@ -279,7 +294,9 @@ export function RepertoireView({
                       }`}
                     >
                       <ListPlus className="w-3.5 h-3.5" />
-                      {addedFeedbackId === song.id ? 'Eklendi' : 'Setliste Ekle'}
+                      {addedFeedbackId === song.id
+                        ? t('repertoire.addedToSetlist')
+                        : t('repertoire.addToSetlist')}
                     </button>
                   )}
 
@@ -290,8 +307,8 @@ export function RepertoireView({
                       setShareTarget({ mode: 'song', song });
                     }}
                     data-testid="share-song-btn"
-                    aria-label={`${song.title} parçasını paylaş`}
-                    title="Şarkıyı paylaş"
+                    aria-label={t('repertoire.shareSongAria', { title: song.title })}
+                    title={t('repertoire.shareSongTitle')}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] border border-white/10 text-[#B3B3B3] hover:text-[#1ED760] transition-colors"
                   >
                     <Share2 className="w-4 h-4" />
@@ -304,7 +321,7 @@ export function RepertoireView({
                         void triggerHaptic('light');
                         setEditingSong(song);
                       }}
-                      aria-label={`${song.title} parçasını düzenle`}
+                      aria-label={t('repertoire.editSongAria', { title: song.title })}
                       className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors"
                     >
                       <Pencil className="w-4 h-4" />
@@ -323,21 +340,21 @@ export function RepertoireView({
                           }}
                           className="min-h-[44px] px-3.5 text-xs font-bold bg-[#F15E6C] hover:opacity-90 text-black rounded-full"
                         >
-                          Sil
+                          {t('common.delete')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
                           className="min-h-[44px] px-3 text-xs font-medium text-[#B3B3B3] bg-[#242424] rounded-full"
                         >
-                          İptal
+                          {t('repertoire.cancelDelete')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(song.id)}
-                        aria-label={`${song.title} parçasını sil`}
+                        aria-label={t('repertoire.deleteSongAria', { title: song.title })}
                         className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 border border-white/10 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -378,11 +395,12 @@ export function RepertoireView({
             onPreviewExampleOnStage={
               isLeader
                 ? () => {
-                    const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
+                    const exampleSong = getPublicDomainExampleSong(locale);
+                    const existing = songs.find((s) => s.id === exampleSong.id);
                     if (!existing) {
-                      onSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+                      onSaveSong(exampleSong, true);
                     }
-                    onPlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
+                    onPlaySongNow(existing ?? exampleSong);
                     setGuideOpen(false);
                   }
                 : undefined

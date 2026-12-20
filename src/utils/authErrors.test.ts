@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BandServiceError,
   extractFirebaseErrorCode,
   formatFirebaseAuthError,
   formatFirestoreJoinError,
   isEmbeddedInAppBrowser,
+  isGenericJoinError,
 } from './authErrors';
 
 test('extractFirebaseErrorCode reads structured error codes and message codes', () => {
@@ -18,6 +20,10 @@ test('extractFirebaseErrorCode reads structured error codes and message codes', 
   );
   assert.equal(
     extractFirebaseErrorCode(new Error('Missing or insufficient permissions.')),
+    'permission-denied',
+  );
+  assert.equal(
+    extractFirebaseErrorCode({ code: '  PERMISSION-DENIED  ' }),
     'permission-denied',
   );
 });
@@ -95,3 +101,47 @@ test('isEmbeddedInAppBrowser detects WhatsApp/Instagram/Android WebViews while a
     false,
   );
 });
+
+test('formatFirebaseAuthError and formatFirestoreJoinError support English locale and BandServiceError codes', () => {
+  const enDomain = formatFirebaseAuthError(
+    { code: 'auth/unauthorized-domain' },
+    'grooveon.vercel.app',
+    'en',
+  );
+  assert.ok(enDomain.includes('grooveon.vercel.app'));
+  assert.ok(enDomain.includes('not in Firebase authorized domains'));
+
+  assert.ok(formatFirebaseAuthError({ code: 'auth/popup-blocked' }, undefined, 'en').includes('popup'));
+  assert.ok(formatFirebaseAuthError({ code: 'auth/operation-not-allowed' }, undefined, 'en').includes('Google Sign-In'));
+  assert.ok(formatFirebaseAuthError({ code: 'auth/network-request-failed' }, undefined, 'en').includes('Network error'));
+  assert.ok(formatFirebaseAuthError({ code: 'auth/web-storage-unsupported' }, undefined, 'en').includes('storage/cookies'));
+  assert.equal(
+    formatFirebaseAuthError(new Error('Unknown'), undefined, 'en'),
+    'Could not sign in with Google. Please try again.',
+  );
+
+  // BandServiceError codes translate cleanly in both TR and EN
+  const invalidInviteErr = new BandServiceError('invalid_invite');
+  assert.equal(invalidInviteErr.code, 'invalid_invite');
+  assert.equal(formatFirestoreJoinError(invalidInviteErr, 'tr'), 'Davet kodu geçersiz veya süresi dolmuş.');
+  assert.equal(formatFirestoreJoinError(invalidInviteErr, 'en'), 'Invite code is invalid or expired.');
+  assert.equal(isGenericJoinError(invalidInviteErr), false);
+
+  const notFoundErr = new BandServiceError('band_not_found');
+  assert.equal(formatFirestoreJoinError(notFoundErr, 'tr'), 'Grup bulunamadı.');
+  assert.equal(formatFirestoreJoinError(notFoundErr, 'en'), 'Band not found.');
+  assert.equal(isGenericJoinError(notFoundErr), false);
+
+  const signInErr = new BandServiceError('sign_in_to_join');
+  assert.equal(formatFirestoreJoinError(signInErr, 'en'), 'Sign in with Google first to join a band.');
+
+  assert.ok(
+    formatFirestoreJoinError({ code: 'permission-denied' }, 'en').includes('Permission to join band was denied'),
+  );
+  assert.ok(
+    formatFirestoreJoinError({ code: 'unavailable' }, 'en').includes('Could not reach the server'),
+  );
+  assert.equal(isGenericJoinError(new Error('random failure')), true);
+  assert.equal(isGenericJoinError(new BandServiceError('unknown')), true);
+});
+

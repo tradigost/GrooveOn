@@ -1,5 +1,6 @@
 import React from 'react';
 import { FastForward, Plus, Timer } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface StagePauseOverlayProps {
   label: string;
@@ -20,6 +21,7 @@ export function StagePauseOverlay({
   onSkip,
   onExtend,
 }: StagePauseOverlayProps) {
+  const { t } = useI18n();
   const safeTotalMs = Math.max(1000, totalSec * 1000);
   const clampedRemaining = Math.max(0, remainingMs);
   const progress = Math.min(1, Math.max(0, 1 - clampedRemaining / safeTotalMs));
@@ -120,7 +122,9 @@ export function StagePauseOverlay({
                 : 'bg-[#121212] text-[#1ED760]'
             }`}
           >
-            {flashDigit !== null ? flashDigit : `${remainingSec.toFixed(1)} sn`}
+            {flashDigit !== null
+              ? flashDigit
+              : `${remainingSec.toFixed(1)} ${t('stage.secondsShort')}`}
           </span>
         </div>
 
@@ -132,7 +136,7 @@ export function StagePauseOverlay({
             className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full whitespace-nowrap"
           >
             <Plus className="w-3 h-3 text-[#1ED760]" />
-            4 sn
+            {t('stage.extendPause4s')}
           </button>
           <button
             type="button"
@@ -141,7 +145,7 @@ export function StagePauseOverlay({
             className="inline-flex items-center gap-1 min-h-[36px] px-3 py-1 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black rounded-full whitespace-nowrap"
           >
             <FastForward className="w-3 h-3 fill-current" />
-            Devam Et
+            {t('stage.resumeFlow')}
           </button>
         </div>
       </div>

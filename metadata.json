@@ -1,6 +1,6 @@
 {
-  "name": "SahneAkışı",
-  "description": "Müzik grupları için canlı sahne yönetimi, anlık şarkı senkronizasyonu, kayan repertuar (teleprompter), konser setlisti oluşturma ve WhatsApp grup davet uygulaması.",
+  "name": "GrooveOn — Live Stage & Repertoire",
+  "description": "Live stage management, real-time song sync, auto-scrolling teleprompter, setlist builder, and band invites for live musicians.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

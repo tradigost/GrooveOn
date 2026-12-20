@@ -19,29 +19,20 @@ import {
   transposeKey,
 } from '../utils/musicTheory';
 import {
-  BLANK_SONG_TEMPLATE,
-  CHORDPRO_FORMAT_RULES,
-  PUBLIC_DOMAIN_EXAMPLE_SONG,
+  getBlankSongTemplate,
+  getChordProFormatRules,
+  getPublicDomainExampleSong,
 } from '../data/songTemplates';
 import { triggerHaptic } from '../services/nativeBridge';
 import { FormattedLyricText } from './FormattedLyricText';
+import { useI18n } from '../i18n';
+import { getCategoryLabel, getColorTagToken, getStageColorLabel } from '../i18n/domain';
 
 interface SongEditorModalProps {
   song: Song | null; // null = create new
   onSave: (song: Song, isNew: boolean) => void;
   onClose: () => void;
 }
-
-const COLOR_TAG_TOKENS: Record<StageTextColor, string> = {
-  green: 'yeşil',
-  yellow: 'sarı',
-  amber: 'turuncu',
-  red: 'kırmızı',
-  blue: 'mavi',
-  purple: 'mor',
-  pink: 'pembe',
-  cyan: 'turkuaz',
-};
 
 const QUICK_EDITOR_COLORS: StageTextColor[] = [
   'yellow',
@@ -54,17 +45,22 @@ const QUICK_EDITOR_COLORS: StageTextColor[] = [
 ];
 
 export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps) {
+  const { locale, t } = useI18n();
   const isNew = !song;
+  const blankTemplate = useMemo(() => getBlankSongTemplate(locale), [locale]);
+  const formatRules = useMemo(() => getChordProFormatRules(locale), [locale]);
   const initialFlowMeta = useMemo(
-    () => extractSongFlowMeta(song?.content ?? BLANK_SONG_TEMPLATE),
-    [song?.content],
+    () => extractSongFlowMeta(song?.content ?? blankTemplate),
+    [song?.content, blankTemplate],
   );
 
   const [title, setTitle] = useState(song?.title ?? '');
   const [artist, setArtist] = useState(song?.artist ?? '');
   const [key, setKey] = useState(song?.key ?? 'Am');
   const [bpm, setBpm] = useState(String(song?.bpm ?? 116));
-  const [durationText, setDurationText] = useState(song ? formatDuration(song.durationSec) : '3:30');
+  const [durationText, setDurationText] = useState(
+    song ? formatDuration(song.durationSec, locale) : '3:30',
+  );
   const [capo, setCapo] = useState(String(song?.capo ?? 0));
   const [category, setCategory] = useState(song?.category ?? SONG_CATEGORIES[0]);
   const [stageNotes, setStageNotes] = useState(song?.stageNotes ?? '');
@@ -77,7 +73,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
   const [pauseDrawerOpen, setPauseDrawerOpen] = useState(false);
   const [pauseSecondsInput, setPauseSecondsInput] = useState('16');
-  const [pauseLabelInput, setPauseLabelInput] = useState('Gitar Solosu');
+  const [pauseLabelInput, setPauseLabelInput] = useState(() => t('editor.pauseLabelDefault'));
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -88,15 +84,16 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
   function handleLoadPublicDomainExample() {
     void triggerHaptic('light');
-    const exMeta = extractSongFlowMeta(PUBLIC_DOMAIN_EXAMPLE_SONG.content);
-    setTitle("Üsküdar'a Gider İken (Kâtibim)");
-    setArtist(PUBLIC_DOMAIN_EXAMPLE_SONG.artist);
-    setKey(PUBLIC_DOMAIN_EXAMPLE_SONG.key);
-    setBpm(String(PUBLIC_DOMAIN_EXAMPLE_SONG.bpm));
-    setDurationText(formatDuration(PUBLIC_DOMAIN_EXAMPLE_SONG.durationSec));
-    setCapo(String(PUBLIC_DOMAIN_EXAMPLE_SONG.capo));
-    setCategory(PUBLIC_DOMAIN_EXAMPLE_SONG.category);
-    setStageNotes(PUBLIC_DOMAIN_EXAMPLE_SONG.stageNotes);
+    const exampleSong = getPublicDomainExampleSong(locale);
+    const exMeta = extractSongFlowMeta(exampleSong.content);
+    setTitle(exampleSong.title.replace(/\s*\((?:Örnek Şablon|Example Template)\)\s*$/i, ''));
+    setArtist(exampleSong.artist);
+    setKey(exampleSong.key);
+    setBpm(String(exampleSong.bpm));
+    setDurationText(formatDuration(exampleSong.durationSec, locale));
+    setCapo(String(exampleSong.capo));
+    setCategory(exampleSong.category);
+    setStageNotes(exampleSong.stageNotes);
     setContent(exMeta.cleanContent);
     setScrollMode(exMeta.scrollMode);
     setScrollSpeed(exMeta.scrollSpeed ?? 1.0);
@@ -106,7 +103,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
   function handleTapBpm() {
     void triggerHaptic('light');
     const now = Date.now();
-    const recent = [...tapTimestamps.filter((t) => now - t < 2500), now];
+    const recent = [...tapTimestamps.filter((ts) => now - ts < 2500), now];
     setTapTimestamps(recent);
     const computed = calculateTapBpm(recent);
     if (computed) setBpm(String(computed));
@@ -129,7 +126,12 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     void triggerHaptic('light');
     const el = textareaRef.current;
     if (!el) {
-      setContent((prev) => `${prev}${prev.endsWith('\n') || !prev ? '' : ' '}${before}${placeholder}${after}`.slice(0, 25000));
+      setContent((prev) =>
+        `${prev}${prev.endsWith('\n') || !prev ? '' : ' '}${before}${placeholder}${after}`.slice(
+          0,
+          25000,
+        ),
+      );
       return;
     }
 
@@ -154,7 +156,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     void triggerHaptic('medium');
     const parsedSec = parseInt(pauseSecondsInput, 10);
     const safeSec = Number.isFinite(parsedSec) ? Math.min(300, Math.max(1, parsedSec)) : 16;
-    const cleanLabel = pauseLabelInput.trim().slice(0, 60) || 'Solo / Duruş';
+    const cleanLabel = pauseLabelInput.trim().slice(0, 60) || t('stage.soloPauseDefault');
     const directive = `{pause:${safeSec} | ${cleanLabel}}`;
 
     const el = textareaRef.current;
@@ -183,19 +185,19 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     const numCapo = Number(capo);
 
     if (!cleanTitle || cleanTitle.length > 120) {
-      setError('Lütfen 1-120 karakter arası geçerli bir şarkı adı girin.');
+      setError(t('editor.errorTitle'));
       return;
     }
     if (!cleanArtist || cleanArtist.length > 100) {
-      setError('Lütfen sanatçı veya düzenleme adını girin.');
+      setError(t('editor.errorArtist'));
       return;
     }
     if (Number.isNaN(numBpm) || numBpm < 30 || numBpm > 260) {
-      setError('BPM değeri 30 ile 260 arasında olmalıdır.');
+      setError(t('editor.errorBpm'));
       return;
     }
     if (Number.isNaN(numCapo) || numCapo < 0 || numCapo > 12) {
-      setError('Kapo değeri 0 ile 12 arasında olmalıdır.');
+      setError(t('editor.errorCapo'));
       return;
     }
 
@@ -225,6 +227,11 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
     );
   }
 
+  const netDurationSec = Math.max(
+    10,
+    parsedDurationSec - Math.min(totalPauseSec, Math.max(0, parsedDurationSec - 10)),
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
@@ -235,12 +242,12 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
       <div className="bg-[#181818] border border-white/10 rounded-t-2xl sm:rounded-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col overflow-hidden sm:my-auto shadow-2xl">
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/8 shrink-0">
           <h2 id="song-editor-title" className="text-lg font-display font-bold text-white truncate pr-2">
-            {isNew ? 'Repertuara Yeni Şarkı Ekle' : `Şarkıyı Düzenle: ${song.title}`}
+            {isNew ? t('editor.newSongTitle') : t('editor.editSongTitle', { title: song.title })}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Düzenleyiciyi kapat"
+            aria-label={t('editor.closeAria')}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828] transition-colors"
           >
             <X className="w-5 h-5" />
@@ -258,7 +265,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="song-title-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Şarkı Adı *
+                {t('editor.songTitle')}
               </label>
               <input
                 id="song-title-input"
@@ -267,14 +274,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 maxLength={120}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Örn: Senden Daha Güzel"
+                placeholder={t('editor.songTitlePlaceholder')}
                 className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label htmlFor="song-artist-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Sanatçı / Düzenleme *
+                {t('editor.artist')}
               </label>
               <input
                 id="song-artist-input"
@@ -283,22 +290,22 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 maxLength={100}
                 value={artist}
                 onChange={(e) => setArtist(e.target.value)}
-                placeholder="Örn: Duman"
+                placeholder={t('editor.artistPlaceholder')}
                 className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
               />
             </div>
 
             <div>
               <label htmlFor="song-key-select" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Orijinal Ton (Kalıcı Transpoze)
+                {t('editor.originalKeyLabel')}
               </label>
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleTransposeSong(-1)}
                   data-testid="editor-transpose-down"
-                  aria-label="Düzenlenen şarkıyı yarım ton düşür"
-                  title="Tüm akorları ve tonu -1 yarım ses transpoze et"
+                  aria-label={t('editor.transposeDownAria')}
+                  title={t('editor.transposeDownTitle')}
                   className="min-h-[44px] min-w-[40px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white"
                 >
                   <Minus className="w-4 h-4" />
@@ -322,8 +329,8 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   type="button"
                   onClick={() => handleTransposeSong(1)}
                   data-testid="editor-transpose-up"
-                  aria-label="Düzenlenen şarkıyı yarım ton yükselt"
-                  title="Tüm akorları ve tonu +1 yarım ses transpoze et"
+                  aria-label={t('editor.transposeUpAria')}
+                  title={t('editor.transposeUpTitle')}
                   className="min-h-[44px] min-w-[40px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white"
                 >
                   <Plus className="w-4 h-4" />
@@ -333,14 +340,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div>
               <label htmlFor="song-bpm-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Tempo (BPM)
+                {t('editor.bpmLabel')}
               </label>
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleStepBpm(-1)}
                   data-testid="editor-bpm-down"
-                  aria-label="BPM değerini 1 azalt"
+                  aria-label={t('editor.bpmDownAria')}
                   className="min-h-[44px] min-w-[36px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white shrink-0"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -359,7 +366,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   type="button"
                   onClick={() => handleStepBpm(1)}
                   data-testid="editor-bpm-up"
-                  aria-label="BPM değerini 1 artır"
+                  aria-label={t('editor.bpmUpAria')}
                   className="min-h-[44px] min-w-[36px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-lg text-white shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -377,10 +384,10 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             <div>
               <div className="flex items-center justify-between gap-1 mb-1.5">
                 <label htmlFor="song-duration-input" className="block text-xs font-medium text-[#B3B3B3]">
-                  Toplam Süre (dk:sn)
+                  {t('editor.durationLabel')}
                 </label>
                 <span className="text-[11px] font-mono text-[#1ED760] tabular-nums">
-                  = {formatDuration(parsedDurationSec)}
+                  = {formatDuration(parsedDurationSec, locale)}
                 </span>
               </div>
               <input
@@ -395,7 +402,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div>
               <label htmlFor="song-capo-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Kapo (0-12)
+                {t('editor.capoLabel')}
               </label>
               <input
                 id="song-capo-input"
@@ -411,7 +418,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div className="sm:col-span-2">
               <label htmlFor="song-category-select" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Tarz / Kategori
+                {t('editor.categoryLabel')}
               </label>
               <select
                 id="song-category-select"
@@ -421,7 +428,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
               >
                 {SONG_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {getCategoryLabel(c, locale)}
                   </option>
                 ))}
               </select>
@@ -429,7 +436,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
 
             <div className="sm:col-span-2">
               <label htmlFor="song-notes-input" className="block text-xs font-medium text-[#B3B3B3] mb-1.5">
-                Sahne Notu (Intro, geçiş, pedal, bitiş)
+                {t('editor.stageNotes')}
               </label>
               <input
                 id="song-notes-input"
@@ -437,7 +444,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 maxLength={500}
                 value={stageNotes}
                 onChange={(e) => setStageNotes(e.target.value)}
-                placeholder="Örn: Akustik 4 ölçü intro, finalde nakarat 2 kez"
+                placeholder={t('editor.stageNotesPlaceholder')}
                 className="w-full min-h-[44px] bg-[#121212] border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
               />
             </div>
@@ -449,20 +456,23 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
               <div className="space-y-1">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
                   <Clock className="w-3.5 h-3.5 text-[#1ED760]" />
-                  Akış Hızı &amp; Süre Senkronu
+                  {t('editor.scrollPanelTitle')}
                 </span>
                 <p className="text-[11px] text-[#B3B3B3]">
-                  {scrollMode === 'duration' ? (
-                    <>
-                      Toplam <strong className="text-white">{formatDuration(parsedDurationSec)}</strong>
-                      {totalPauseSec > 0 ? ` (${totalPauseSec} sn solo duruşu hariç net ${formatDuration(Math.max(10, parsedDurationSec - Math.min(totalPauseSec, Math.max(0, parsedDurationSec - 10))))})` : ''} boyunca sözler otomatik biter.
-                    </>
-                  ) : (
-                    <>
-                      Sabit BPM akışı ({formatScrollSpeed(scrollSpeed)} · ~
-                      {computeScrollVelocityPxPerSec(Number(bpm) || 116, scrollSpeed)} px/sn).
-                    </>
-                  )}
+                  {scrollMode === 'duration'
+                    ? totalPauseSec > 0
+                      ? t('editor.scrollSummaryDurationWithPauses', {
+                          duration: formatDuration(parsedDurationSec, locale),
+                          pauseSec: totalPauseSec,
+                          netDuration: formatDuration(netDurationSec, locale),
+                        })
+                      : t('editor.scrollSummaryDuration', {
+                          duration: formatDuration(parsedDurationSec, locale),
+                        })
+                    : t('editor.scrollSummaryManual', {
+                        speed: formatScrollSpeed(scrollSpeed),
+                        velocity: computeScrollVelocityPxPerSec(Number(bpm) || 116, scrollSpeed),
+                      })}
                 </p>
               </div>
 
@@ -470,7 +480,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 <div
                   className="inline-flex items-center p-0.5 bg-[#181818] border border-white/10 rounded-full"
                   role="group"
-                  aria-label="Akış hesaplama modu"
+                  aria-label={t('editor.flowMode')}
                 >
                   <button
                     type="button"
@@ -486,7 +496,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                         : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
-                    Süreye Göre Otomatik
+                    {t('editor.flowDuration')}
                   </button>
                   <button
                     type="button"
@@ -502,7 +512,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                         : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
-                    Sabit Hız (BPM)
+                    {t('editor.flowManual')}
                   </button>
                 </div>
 
@@ -515,7 +525,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                       setScrollSpeed((prev) => stepScrollSpeed(prev, -1));
                     }}
                     data-testid="editor-speed-down"
-                    aria-label="Şarkı akış hızını azalt"
+                    aria-label={t('editor.speedDownAria')}
                     className="min-h-[38px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
                     <Minus className="w-3.5 h-3.5" />
@@ -533,7 +543,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                       setScrollSpeed((prev) => stepScrollSpeed(prev, 1));
                     }}
                     data-testid="editor-speed-up"
-                    aria-label="Şarkı akış hızını artır"
+                    aria-label={t('editor.speedUpAria')}
                     className="min-h-[38px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -547,7 +557,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
           <div className="bg-[#121212] border border-white/8 rounded-xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-[#B3B3B3] font-medium">
-                Hızlı Şablon & Format Yardımı
+                {t('editor.templateBarTitle')}
               </span>
               <div className="flex items-center gap-2 flex-wrap">
                 <button
@@ -557,14 +567,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/12 hover:bg-[#1DB954]/20 border border-[#1DB954]/30 rounded-full transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  Örnek Doldur (Kâtibim)
+                  {t('editor.fillExampleBtn')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setContent(BLANK_SONG_TEMPLATE)}
+                  onClick={() => setContent(blankTemplate)}
                   className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-white bg-[#282828] hover:bg-[#333333] rounded-full transition-colors"
                 >
-                  Boş Şablon
+                  {t('editor.blankTemplateBtn')}
                 </button>
                 <button
                   type="button"
@@ -573,14 +583,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-white bg-[#282828] hover:bg-[#333333] rounded-full transition-colors"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#539DF5]" />
-                  {showSyntaxHelp ? 'Kuralları Gizle' : 'Yazım Kuralları'}
+                  {showSyntaxHelp ? t('editor.hideRulesBtn') : t('editor.showRulesBtn')}
                 </button>
               </div>
             </div>
 
             {showSyntaxHelp && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-white/8">
-                {CHORDPRO_FORMAT_RULES.map((rule) => (
+                {formatRules.map((rule) => (
                   <div key={rule.title} className="text-xs space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-white">{rule.title}:</span>
@@ -599,28 +609,31 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
               <div className="flex items-center flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => wrapOrInsertContent('**', '**', 'Vurgulu söz')}
+                  onClick={() => wrapOrInsertContent('**', '**', t('editor.boldPlaceholder'))}
                   data-testid="editor-bold-btn"
-                  title="Seçili metni kalınlaştır (**...**)"
+                  title={t('editor.boldTitle')}
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-bold bg-[#242424] hover:bg-[#282828] border border-white/10 text-white rounded-full"
                 >
                   <Bold className="w-3.5 h-3.5 text-[#1ED760]" />
-                  Kalın
+                  {t('editor.bold')}
                 </button>
 
                 <div className="flex items-center gap-1.5 bg-[#181818] border border-white/8 rounded-full px-2.5 py-1">
                   <Palette className="w-3.5 h-3.5 text-[#B3B3B3] mr-0.5" aria-hidden="true" />
                   {QUICK_EDITOR_COLORS.map((colorKey) => {
                     const meta = STAGE_TEXT_COLORS[colorKey];
-                    const token = COLOR_TAG_TOKENS[colorKey];
+                    const token = getColorTagToken(colorKey, locale);
+                    const colorLabel = getStageColorLabel(colorKey, locale);
                     return (
                       <button
                         key={colorKey}
                         type="button"
-                        onClick={() => wrapOrInsertContent(`{${token}:`, '}', 'Vurgu')}
+                        onClick={() =>
+                          wrapOrInsertContent(`{${token}:`, '}', t('editor.highlightPlaceholder'))
+                        }
                         data-testid={`editor-color-${colorKey}`}
-                        aria-label={`Seçili metni ${meta.label} renge boya`}
-                        title={`${meta.label} ({${token}:...})`}
+                        aria-label={t('editor.colorBtnAria', { color: colorLabel })}
+                        title={`${colorLabel} ({${token}:...})`}
                         className="w-6 h-6 rounded-full border border-white/25 hover:scale-110 active:scale-95 transition-transform"
                         style={{ backgroundColor: meta.hex }}
                       />
@@ -641,7 +654,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 }`}
               >
                 <Timer className="w-3.5 h-3.5" />
-                Solo / Duruş Ekle
+                {t('editor.insertPause')}
               </button>
             </div>
 
@@ -649,7 +662,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
               <div className="pt-2.5 border-t border-white/8 flex flex-wrap items-end gap-2.5">
                 <div className="w-24">
                   <label htmlFor="editor-pause-sec" className="block text-[11px] text-[#B3B3B3] mb-1">
-                    Süre (sn)
+                    {t('editor.pauseSecLabel')}
                   </label>
                   <input
                     id="editor-pause-sec"
@@ -679,7 +692,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                 </div>
                 <div className="flex-1 min-w-[150px]">
                   <label htmlFor="editor-pause-label" className="block text-[11px] text-[#B3B3B3] mb-1">
-                    Bölüm Adı
+                    {t('editor.pauseSectionLabel')}
                   </label>
                   <input
                     id="editor-pause-label"
@@ -687,7 +700,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                     maxLength={60}
                     value={pauseLabelInput}
                     onChange={(e) => setPauseLabelInput(e.target.value)}
-                    placeholder="Örn: Gitar Solosu"
+                    placeholder={t('editor.pauseLabelPlaceholder')}
                     className="w-full min-h-[38px] bg-[#181818] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white"
                   />
                 </div>
@@ -697,7 +710,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                   data-testid="editor-insert-pause-btn"
                   className="min-h-[38px] px-4 py-1.5 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-xs rounded-full"
                 >
-                  Satıra Ekle
+                  {t('editor.insertPauseSubmit')}
                 </button>
               </div>
             )}
@@ -708,16 +721,16 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             <div className="flex flex-col">
               <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
                 <label htmlFor="song-content-textarea" className="text-xs font-medium text-[#B3B3B3]">
-                  Sözler &amp; Akorlar (ChordPro veya Üst Satır Akor)
+                  {t('editor.lyricsAndChords')}
                 </label>
                 <span className="text-[11px] font-mono text-[#6A6A6A]">
-                  [Am] · **kalın** · {'{sarı:renk}'} · {'{pause:16 | Solo}'}
+                  {t('editor.syntaxHint')}
                 </span>
               </div>
               {hasChordsAbove && (
                 <div className="mb-2 px-3 py-2 rounded-xl bg-[#1DB954]/10 border border-[#1DB954]/30 flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] text-[#1ED760] font-medium">
-                    Üst satırdaki akorlar sözlerle otomatik eşleştirildi.
+                    {t('editor.chordsAboveDetected')}
                   </span>
                   <button
                     type="button"
@@ -729,7 +742,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                     className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 bg-[#1DB954] hover:bg-[#1ED760] text-black text-[11px] font-bold rounded-full transition-colors whitespace-nowrap"
                   >
                     <Wand2 className="w-3 h-3" />
-                    Inline [Akor] Yap
+                    {t('editor.convertChordsAbove')}
                   </button>
                 </div>
               )}
@@ -745,7 +758,9 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             </div>
 
             <div className="flex flex-col">
-              <span className="text-xs font-medium text-[#B3B3B3] mb-1.5">Sahne Önizlemesi</span>
+              <span className="text-xs font-medium text-[#B3B3B3] mb-1.5">
+                {t('editor.stagePreview')}
+              </span>
               <div className="flex-1 bg-[#0A0A0A] border border-white/10 rounded-xl p-4 overflow-y-auto max-h-[320px] space-y-2.5">
                 {previewLines.map((line, i) => {
                   if (line.type === 'empty') return <div key={i} className="h-3" />;
@@ -772,14 +787,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                         <Timer className="w-3.5 h-3.5 shrink-0" />
                         <span>{line.pauseLabel}</span>
                         <span className="font-mono bg-black/40 px-2 py-0.5 rounded-full">
-                          {line.pauseDurationSec} sn
+                          {line.pauseDurationSec} {t('stage.secondsShort')}
                         </span>
                       </div>
                     );
                   }
                   const isChordOnly =
                     line.tokens.length > 0 &&
-                    line.tokens.every((t) => t.chord !== null && t.lyric.trim() === '');
+                    line.tokens.every((tok) => tok.chord !== null && tok.lyric.trim() === '');
 
                   if (isChordOnly) {
                     return (
@@ -800,7 +815,7 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
                     );
                   }
 
-                  const hasChords = line.tokens.some((t) => Boolean(t.chord));
+                  const hasChords = line.tokens.some((tok) => Boolean(tok.chord));
                   return (
                     <div key={i} className="flex flex-wrap items-end leading-snug">
                       {line.tokens.map((tok, ti) => (
@@ -833,14 +848,14 @@ export function SongEditorModal({ song, onSave, onClose }: SongEditorModalProps)
             onClick={onClose}
             className="min-h-[44px] px-4 py-2.5 text-sm font-medium text-[#B3B3B3] hover:text-white bg-[#282828] rounded-full transition-colors"
           >
-            Vazgeç
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             form="song-editor-form"
             className="min-h-[44px] px-5 py-2.5 text-sm font-bold text-black bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] rounded-full transition-colors"
           >
-            {isNew ? 'Repertuara Ekle' : 'Değişiklikleri Kaydet'}
+            {isNew ? t('app.addToRepertoire') : t('common.saveChanges')}
           </button>
         </div>
       </div>

@@ -12,6 +12,7 @@ import {
 } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
 import { GrooveOnLogo } from './GrooveOnLogo';
+import { useI18n } from '../i18n';
 
 interface SetlistPrintModalProps {
   bandName?: string;
@@ -21,11 +22,13 @@ interface SetlistPrintModalProps {
 }
 
 export function SetlistPrintModal({
-  bandName = 'GrooveOn Sahne',
+  bandName,
   setlist,
   songsById,
   onClose,
 }: SetlistPrintModalProps) {
+  const { locale, t } = useI18n();
+  const effectiveBandName = bandName ?? t('setlist.defaultBandName');
   const [copied, setCopied] = useState(false);
   const printFrameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -34,12 +37,12 @@ export function SetlistPrintModal({
     [setlist.items, songsById],
   );
   const plainText = useMemo(
-    () => formatPlainTextSetlist({ bandName, setlist, songsById }),
-    [bandName, setlist, songsById],
+    () => formatPlainTextSetlist({ bandName: effectiveBandName, setlist, songsById, locale }),
+    [effectiveBandName, setlist, songsById, locale],
   );
   const printableHtml = useMemo(
-    () => buildPrintableSetlistHtml({ bandName, setlist, songsById }),
-    [bandName, setlist, songsById],
+    () => buildPrintableSetlistHtml({ bandName: effectiveBandName, setlist, songsById, locale }),
+    [effectiveBandName, setlist, songsById, locale],
   );
 
   async function handleCopyText() {
@@ -86,17 +89,17 @@ export function SetlistPrintModal({
             <Printer className="w-5 h-5 text-[#1ED760] shrink-0" />
             <div className="min-w-0">
               <h2 id="setlist-print-title" className="text-lg font-display font-bold text-white truncate">
-                Sahne Kağıdı &amp; PDF Çıktısı
+                {t('print.modalTitle')}
               </h2>
               <p className="text-xs text-[#B3B3B3] truncate">
-                Sahnede yere veya nota sehpasına koymak için yüksek kontrastlı A4 setlisti
+                {t('print.modalSubtitle')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Sahne kağıdı önizlemesini kapat"
+            aria-label={t('print.closeAria')}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828] transition-colors"
           >
             <X className="w-5 h-5" />
@@ -109,7 +112,7 @@ export function SetlistPrintModal({
             <div className="border-b-2 border-neutral-900 pb-3 mb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-widest text-neutral-500">
-                  {bandName} · Sahne Kağıdı
+                  {effectiveBandName} · {t('print.stageSheet')}
                 </p>
                 <h3 className="text-xl sm:text-2xl font-display font-extrabold text-neutral-950">
                   {setlist.name}
@@ -124,8 +127,10 @@ export function SetlistPrintModal({
                   {[
                     setlist.venue,
                     setlist.date,
-                    `${stats.songCount} şarkı`,
-                    formatSetlistTotalDuration(stats.totalSeconds),
+                    stats.songCount === 1
+                      ? t('print.songCountSingle')
+                      : t('print.songCountLower', { count: stats.songCount }),
+                    formatSetlistTotalDuration(stats.totalSeconds, locale),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -135,7 +140,7 @@ export function SetlistPrintModal({
 
             {setlist.items.length === 0 ? (
               <p className="py-8 text-center text-sm text-neutral-500">
-                Bu setlistte henüz şarkı yok.
+                {t('print.emptySetlist')}
               </p>
             ) : (
               <div className="divide-y divide-neutral-200">
@@ -146,7 +151,7 @@ export function SetlistPrintModal({
                         key={item.id}
                         className="my-2 px-3 py-2 bg-neutral-100 border border-dashed border-neutral-400 rounded text-xs font-bold text-neutral-800 flex items-center justify-between gap-2"
                       >
-                        <span>☕ {item.label} ({formatDuration(item.durationSec)})</span>
+                        <span>☕ {item.label} ({formatDuration(item.durationSec, locale)})</span>
                         {item.note && <span className="font-normal text-neutral-600">{item.note}</span>}
                       </div>
                     );
@@ -162,14 +167,14 @@ export function SetlistPrintModal({
                         </span>
                         <div className="min-w-0">
                           <p className="text-base font-bold text-neutral-950 leading-tight">
-                            {song ? song.title : 'Silinmiş Şarkı'}
+                            {song ? song.title : t('print.deletedSong')}
                           </p>
                           {song && (
                             <p className="text-xs text-neutral-600">{song.artist}</p>
                           )}
                           {item.note && (
                             <p className="text-xs italic text-neutral-700 mt-0.5">
-                              Not: {item.note}
+                              {t('print.notePrefix', { note: item.note })}
                             </p>
                           )}
                         </div>
@@ -178,10 +183,10 @@ export function SetlistPrintModal({
                         <div className="text-right shrink-0 font-mono tabular-nums">
                           <span className="text-sm font-extrabold text-neutral-950 block">
                             {song.key}
-                            {song.capo > 0 ? ` · Kapo ${song.capo}` : ''}
+                            {song.capo > 0 ? ` · ${t('print.capoBadge', { capo: song.capo })}` : ''}
                           </span>
                           <span className="text-xs text-neutral-600">
-                            {song.bpm} BPM · {formatDuration(song.durationSec)}
+                            {song.bpm} BPM · {formatDuration(song.durationSec, locale)}
                           </span>
                         </div>
                       )}
@@ -196,7 +201,7 @@ export function SetlistPrintModal({
         {/* Hidden iframe for popup-free printing */}
         <iframe
           ref={printFrameRef}
-          title="Setlist Yazdır"
+          title={t('print.iframeTitle')}
           className="hidden"
           aria-hidden="true"
         />
@@ -210,7 +215,7 @@ export function SetlistPrintModal({
             className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#282828] hover:bg-[#333333] text-white rounded-full transition-colors whitespace-nowrap"
           >
             {copied ? <Check className="w-4 h-4 text-[#1ED760]" /> : <Copy className="w-4 h-4" />}
-            {copied ? 'Metin Kopyalandı' : 'Metni Kopyala'}
+            {copied ? t('print.textCopied') : t('print.copyText')}
           </button>
           <button
             type="button"
@@ -219,7 +224,7 @@ export function SetlistPrintModal({
             className="inline-flex items-center gap-1.5 min-h-[44px] px-5 py-2 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black rounded-full transition-all whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
-            Yazdır / PDF Kaydet
+            {t('print.printPdfBtn')}
           </button>
           <button
             type="button"
@@ -227,7 +232,7 @@ export function SetlistPrintModal({
             data-testid="close-print-modal-btn"
             className="min-h-[44px] px-4 py-2 text-xs font-medium text-[#B3B3B3] hover:text-white bg-[#242424] rounded-full transition-colors"
           >
-            Kapat
+            {t('common.close')}
           </button>
         </div>
       </div>

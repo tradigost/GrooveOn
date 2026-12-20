@@ -1,4 +1,5 @@
 import type { BandMember } from '../types';
+import type { Locale } from '../i18n/types';
 
 export const ONLINE_THRESHOLD_MS = 120_000; // 2 minutes without heartbeat -> offline
 
@@ -11,37 +12,45 @@ export type BandMemberWithPresence = BandMember & MemberPresenceInfo;
 
 /**
  * Evaluates whether a band member is currently online based on their presence flag
- * and last heartbeat timestamp, returning an explicit Turkish accessibility label.
+ * and last heartbeat timestamp, returning a localized accessibility label.
  */
 export function computeMemberPresence(
   member: Pick<BandMember, 'isOnline' | 'lastSeenAtMs'>,
   nowMs: number,
+  locale: Locale = 'tr',
 ): MemberPresenceInfo {
+  const isEn = locale === 'en';
   const lastSeen = member.lastSeenAtMs;
 
   if (member.isOnline) {
     if (lastSeen === undefined || nowMs - lastSeen <= ONLINE_THRESHOLD_MS) {
-      return { online: true, statusLabel: 'Çevrimiçi' };
+      return { online: true, statusLabel: isEn ? 'Online' : 'Çevrimiçi' };
     }
   }
 
   if (!lastSeen || lastSeen <= 0) {
-    return { online: false, statusLabel: 'Çevrimdışı' };
+    return { online: false, statusLabel: isEn ? 'Offline' : 'Çevrimdışı' };
   }
 
   const diffSec = Math.max(0, Math.floor((nowMs - lastSeen) / 1000));
   if (diffSec < 60) {
-    return { online: false, statusLabel: 'Az önce ayrıldı' };
+    return { online: false, statusLabel: isEn ? 'Left just now' : 'Az önce ayrıldı' };
   }
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return { online: false, statusLabel: `${diffMin} dk önce` };
+    return {
+      online: false,
+      statusLabel: isEn ? `${diffMin}m ago` : `${diffMin} dk önce`,
+    };
   }
   const diffHour = Math.floor(diffMin / 60);
   if (diffHour < 24) {
-    return { online: false, statusLabel: `${diffHour} sa önce` };
+    return {
+      online: false,
+      statusLabel: isEn ? `${diffHour}h ago` : `${diffHour} sa önce`,
+    };
   }
-  return { online: false, statusLabel: 'Çevrimdışı' };
+  return { online: false, statusLabel: isEn ? 'Offline' : 'Çevrimdışı' };
 }
 
 /**
@@ -51,6 +60,7 @@ export function computeMemberPresence(
 export function summarizeBandPresence(
   members: BandMember[],
   nowMs: number,
+  locale: Locale = 'tr',
 ): {
   onlineCount: number;
   totalCount: number;
@@ -59,7 +69,7 @@ export function summarizeBandPresence(
   let onlineCount = 0;
 
   const enriched: BandMemberWithPresence[] = members.map((member) => {
-    const info = computeMemberPresence(member, nowMs);
+    const info = computeMemberPresence(member, nowMs, locale);
     if (info.online) onlineCount += 1;
     return {
       ...member,
@@ -72,7 +82,7 @@ export function summarizeBandPresence(
     if (a.role === 'leader' && b.role !== 'leader') return -1;
     if (b.role === 'leader' && a.role !== 'leader') return 1;
     if (a.online !== b.online) return a.online ? -1 : 1;
-    return a.displayName.localeCompare(b.displayName, 'tr');
+    return a.displayName.localeCompare(b.displayName, locale);
   });
 
   return {

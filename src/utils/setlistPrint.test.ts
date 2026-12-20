@@ -63,3 +63,41 @@ test('buildPrintableSetlistHtml escapes dynamic strings and includes A4 print st
   assert.ok(html.includes('<svg'));
   assert.ok(html.includes('GrooveOn (SahneAkışı) ile oluşturuldu'));
 });
+
+test('setlistPrint supports English locale in plain text and printable HTML', () => {
+  const txt = formatPlainTextSetlist(
+    {
+      bandName: 'Night Shift',
+      setlist: sampleSetlist,
+      songsById,
+    },
+    'en',
+  );
+  assert.ok(txt.includes('Venue: Dorock <XL>'));
+  assert.ok(txt.includes('Date: 2026-12-20'));
+  assert.ok(txt.includes('1 song · 19 min'));
+  assert.ok(txt.includes('01. Cambaz <Live> (Dm · 132 BPM · 3:50 · Capo 2) — Direkt bağla'));
+
+  const html = buildPrintableSetlistHtml({
+    bandName: 'Night Shift',
+    setlist: sampleSetlist,
+    songsById,
+    locale: 'en',
+  });
+  assert.ok(html.includes('<html lang="en">'));
+  assert.ok(html.includes('Night Shift · Stage Sheet'));
+  assert.ok(html.includes('1 Song'));
+  assert.ok(html.includes('Avg. 132 BPM'));
+  assert.ok(html.includes('Capo 2'));
+  assert.ok(html.includes('Note: Direkt bağla'));
+  assert.ok(html.includes('Created with GrooveOn'));
+
+  const emptyHtml = buildPrintableSetlistHtml({
+    bandName: 'Night Shift',
+    setlist: { ...sampleSetlist, items: [] },
+    songsById,
+    locale: 'en',
+  });
+  assert.ok(emptyHtml.includes('No songs in this setlist yet.'));
+});
+

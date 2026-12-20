@@ -1,13 +1,71 @@
+import type { Locale } from '../i18n/types';
+import { tr } from '../i18n/tr';
+import { en } from '../i18n/en';
+
 /**
  * Pure utilities for translating Firebase Auth / Firestore errors into actionable
- * Turkish messages and detecting embedded social WebViews that block Google OAuth.
+ * localized messages and detecting embedded social WebViews that block Google OAuth.
  */
+
+export type BandServiceErrorCode =
+  | 'not_signed_in'
+  | 'sign_in_to_join'
+  | 'invalid_invite'
+  | 'band_not_found'
+  | 'permission_denied'
+  | 'network_error'
+  | 'unknown';
+
+function tAuth(
+  locale: Locale,
+  key: keyof typeof tr,
+  params?: Record<string, string | number>,
+): string {
+  const dict = locale === 'en' ? en : tr;
+  const template = dict[key] ?? tr[key];
+  if (!params) return template;
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, token: string) =>
+    Object.prototype.hasOwnProperty.call(params, token) ? String(params[token]) : match,
+  );
+}
+
+export function getBandServiceErrorMessage(
+  code: BandServiceErrorCode,
+  locale: Locale = 'tr',
+): string {
+  switch (code) {
+    case 'not_signed_in':
+      return tAuth(locale, 'errors.notSignedIn');
+    case 'sign_in_to_join':
+      return tAuth(locale, 'errors.signInToJoin');
+    case 'invalid_invite':
+      return tAuth(locale, 'errors.invalidInvite');
+    case 'band_not_found':
+      return tAuth(locale, 'errors.bandNotFound');
+    case 'permission_denied':
+      return tAuth(locale, 'errors.joinPermissionDenied');
+    case 'network_error':
+      return tAuth(locale, 'errors.joinNetworkError');
+    default:
+      return tAuth(locale, 'errors.joinGeneric');
+  }
+}
+
+export class BandServiceError extends Error {
+  readonly code: BandServiceErrorCode;
+
+  constructor(code: BandServiceErrorCode, message?: string) {
+    super(message ?? getBandServiceErrorMessage(code, 'tr'));
+    this.name = 'BandServiceError';
+    this.code = code;
+  }
+}
 
 export function extractFirebaseErrorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const rawCode = (error as { code?: unknown }).code;
     if (typeof rawCode === 'string' && rawCode.trim()) {
-      return rawCode.trim();
+      return rawCode.trim().toLowerCase();
     }
   }
 
@@ -39,59 +97,20 @@ export function extractFirebaseErrorCode(error: unknown): string {
   return '';
 }
 
-export function formatFirebaseAuthError(error: unknown, hostname?: string): string {
-  const code = extractFirebaseErrorCode(error);
-  const host = (hostname || '').trim() || 'bu alan adı';
-
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return '';
+export function classifyFirestoreJoinErrorCode(error: unknown): BandServiceErrorCode {
+  if (error instanceof BandServiceError) {
+    return error.code;
   }
 
-  if (code === 'auth/unauthorized-domain') {
-    return `Bu alan adı (${host}) Firebase yetkili domain listesinde değil. Firebase Console → Authentication → Settings → Authorized domains bölümüne '${host}' adresini ekleyin.`;
-  }
-
-  if (code === 'auth/popup-blocked') {
-    return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencereye izin verip tekrar deneyin.';
-  }
-
-  if (code === 'auth/operation-not-allowed') {
-    return 'Firebase Authentication ayarlarında Google ile giriş sağlayıcısı etkin değil.';
-  }
-
-  if (code === 'auth/network-request-failed') {
-    return 'Ağ hatası oluştu. İnternet bağlantınızı kontrol edip tekrar deneyin.';
-  }
-
-  if (code === 'auth/web-storage-unsupported') {
-    return 'Tarayıcı depolama/çerez izni kapalı. Gizli sekme dışında Chrome veya Safari ile tekrar deneyin.';
-  }
-
-  if (code) {
-    return `Google ile giriş yapılamadı (${code}). Lütfen tekrar deneyin.`;
-  }
-
-  return 'Google ile giriş yapılamadı. Lütfen tekrar deneyin.';
-}
-
-export function formatFirestoreJoinError(error: unknown): string {
   const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-
-  if (
-    rawMessage.includes('Davet kodu') ||
-    rawMessage.includes('Gruba katılmak') ||
-    rawMessage.includes('Grup bulunamadı')
-  ) {
-    return rawMessage;
-  }
-
   const code = extractFirebaseErrorCode(error);
+
   if (
     code === 'permission-denied' ||
     code === 'firestore/permission-denied' ||
     /permission[-_\s]?denied|missing or insufficient permissions/i.test(rawMessage)
   ) {
-    return 'Gruba katılma izni reddedildi. Google hesabınızın doğrulandığından ve davet kodunun güncel olduğundan emin olun.';
+    return 'permission_denied';
   }
 
   if (
@@ -100,10 +119,78 @@ export function formatFirestoreJoinError(error: unknown): string {
     code === 'auth/network-request-failed' ||
     /client is offline|network/i.test(rawMessage)
   ) {
-    return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+    return 'network_error';
   }
 
-  return 'Gruba katılırken bir hata oluştu. Lütfen davet kodunu kontrol edip tekrar deneyin.';
+  return 'unknown';
+}
+
+export function isGenericJoinError(error: unknown): boolean {
+  return classifyFirestoreJoinErrorCode(error) === 'unknown';
+}
+
+export function formatFirebaseAuthError(
+  error: unknown,
+  hostname?: string,
+  locale: Locale = 'tr',
+): string {
+  const code = extractFirebaseErrorCode(error);
+  const host = (hostname || '').trim() || tAuth(locale, 'auth.thisDomain');
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return '';
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    return tAuth(locale, 'auth.unauthorizedDomain', { host });
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return tAuth(locale, 'auth.popupBlocked');
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return tAuth(locale, 'auth.operationNotAllowed');
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return tAuth(locale, 'auth.networkError');
+  }
+
+  if (code === 'auth/web-storage-unsupported') {
+    return tAuth(locale, 'auth.webStorageUnsupported');
+  }
+
+  if (code) {
+    return tAuth(locale, 'auth.genericWithCode', { code });
+  }
+
+  return tAuth(locale, 'auth.generic');
+}
+
+export function formatFirestoreJoinError(error: unknown, locale: Locale = 'tr'): string {
+  if (error instanceof BandServiceError) {
+    return getBandServiceErrorMessage(error.code, locale);
+  }
+
+  const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+
+  const classified = classifyFirestoreJoinErrorCode(error);
+  if (classified !== 'unknown') {
+    return getBandServiceErrorMessage(classified, locale);
+  }
+
+  // Backward-compatible passthrough for legacy plain Error messages in Turkish
+  if (
+    locale === 'tr' &&
+    (rawMessage.includes('Davet kodu') ||
+      rawMessage.includes('Gruba katılmak') ||
+      rawMessage.includes('Grup bulunamadı'))
+  ) {
+    return rawMessage;
+  }
+
+  return getBandServiceErrorMessage('unknown', locale);
 }
 
 export function isEmbeddedInAppBrowser(userAgent?: string, isNativeCapacitor = false): boolean {

@@ -15,9 +15,17 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { getStoredLocale, translate } from '../i18n';
 import type { Band, BandMember, LiveStageState, Setlist, Song } from '../types';
-import { formatFirestoreJoinError } from '../utils/authErrors';
+import {
+  BandServiceError,
+  classifyFirestoreJoinErrorCode,
+  formatFirestoreJoinError,
+  type BandServiceErrorCode,
+} from '../utils/authErrors';
 import { generateInviteCode, normalizeInviteCode } from '../utils/musicTheory';
+
+export { BandServiceError, type BandServiceErrorCode };
 
 function sanitizeString(value: string, maxLen: number): string {
   return value.trim().slice(0, maxLen);
@@ -141,7 +149,7 @@ export async function createCloudBand(params: {
   initialSetlists: Setlist[];
 }): Promise<Band> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Oturum açılmadı.');
+  if (!user) throw new BandServiceError('not_signed_in');
 
   const bandId = makeDocId('band');
   const inviteCode = generateInviteCode('SHN');
@@ -255,7 +263,7 @@ export async function joinBandByInviteCode(params: {
   instrument: string;
 }): Promise<Band> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Gruba katılmak için önce Google ile giriş yapın.');
+  if (!user) throw new BandServiceError('sign_in_to_join');
 
   const code = normalizeInviteCode(params.inviteCode);
   let bandId = '';
@@ -263,17 +271,18 @@ export async function joinBandByInviteCode(params: {
   try {
     const inviteSnap = await getDoc(doc(db, 'invites', code));
     if (!inviteSnap.exists()) {
-      throw new Error('Davet kodu geçersiz veya süresi dolmuş.');
+      throw new BandServiceError('invalid_invite');
     }
     const inviteData = inviteSnap.data();
     bandId = String(inviteData.bandId || '');
     leaderId = String(inviteData.leaderId || '');
     if (!bandId) {
-      throw new Error('Davet kodu geçersiz veya süresi dolmuş.');
+      throw new BandServiceError('invalid_invite');
     }
   } catch (error) {
     console.error('Invite lookup failed:', error);
-    throw new Error(formatFirestoreJoinError(error));
+    const errCode = classifyFirestoreJoinErrorCode(error);
+    throw new BandServiceError(errCode, formatFirestoreJoinError(error, getStoredLocale()));
   }
 
   const memberRef = doc(db, 'bands', bandId, 'members', user.uid);
@@ -316,7 +325,7 @@ export async function joinBandByInviteCode(params: {
 
     const bandSnap = await getDoc(doc(db, 'bands', bandId));
     if (!bandSnap.exists()) {
-      throw new Error('Grup bulunamadı.');
+      throw new BandServiceError('band_not_found');
     }
     const d = bandSnap.data();
     return {
@@ -330,7 +339,8 @@ export async function joinBandByInviteCode(params: {
     };
   } catch (error) {
     console.error('Band join failed:', error);
-    throw new Error(formatFirestoreJoinError(error));
+    const errCode = classifyFirestoreJoinErrorCode(error);
+    throw new BandServiceError(errCode, formatFirestoreJoinError(error, getStoredLocale()));
   }
 }
 
@@ -363,7 +373,7 @@ export function subscribeToBandWorkspace(
         });
       },
       (err) => {
-        callbacks.onError('Canlı sahne bağlantısı kesildi.');
+        callbacks.onError(translate(getStoredLocale(), 'errors.liveConnectionLost'));
         handleFirestoreError(err, OperationType.GET, `bands/${bandId}`);
       },
     ),
@@ -563,7 +573,7 @@ export async function deleteCloudSetlist(bandId: string, setlistId: string) {
 
 export async function regenerateCloudInviteCode(band: Band): Promise<string> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Oturum açılmadı.');
+  if (!user) throw new BandServiceError('not_signed_in');
   const newCode = generateInviteCode('SHN');
   const path = `bands/${band.id}`;
   try {

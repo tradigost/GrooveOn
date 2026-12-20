@@ -321,3 +321,49 @@ test('flow metadata embed/extract, duration scroll velocity, and Turkish duratio
   assert.equal(parseDurationInput('4 dk'), 240);
 });
 
+test('musicTheory supports English durations, WhatsApp invites, pause labels, and rejects English lyric false positives', () => {
+  assert.equal(parseDurationInput('3 min 45 sec'), 225);
+  assert.equal(parseDurationInput('4 min'), 240);
+  assert.equal(parseDurationInput('225 sec'), 225);
+
+  assert.equal(formatDuration(3900, 'en'), '1h 5m');
+  assert.equal(formatSetlistTotalDuration(2700, 'en'), '45 min');
+  assert.equal(formatSetlistTotalDuration(4500, 'en'), '1h 15m');
+  assert.equal(formatSetlistTotalDuration(3600, 'en'), '1h');
+
+  const enInvite = buildWhatsAppInvite(
+    {
+      origin: 'https://grooveon.app/',
+      bandName: 'Night Shift',
+      leaderName: 'Alex',
+      inviteCode: 'shn-7k4m',
+    },
+    'en',
+  );
+  assert.ok(enInvite.messageText.includes('Live Stage Invite'));
+  assert.ok(enInvite.messageText.includes('Join: https://grooveon.app/?join=SHN-7K4M'));
+  assert.ok(enInvite.messageText.includes('Invite Code: SHN-7K4M'));
+
+  assert.deepEqual(parsePauseDirective('{pause:12}', 'en'), {
+    durationSec: 12,
+    label: 'Solo / Pause',
+  });
+  assert.deepEqual(parsePauseDirective('{pause:12}', 'tr'), {
+    durationSec: 12,
+    label: 'Solo / Duruş',
+  });
+
+  const parsedEn = parseChordPro('[Chorus]\n{pause:10}\n[Am]Fade into the [G]night', 0, 'en');
+  assert.equal(parsedEn[0].type, 'section');
+  assert.equal(parsedEn[0].text, 'Chorus');
+  assert.equal(parsedEn[1].type, 'pause');
+  assert.equal(parsedEn[1].pauseLabel, 'Solo / Pause');
+
+  // English lyric false-positive rejection
+  assert.equal(isChordToken('Fade'), false);
+  assert.equal(isChordToken('Cage'), false);
+  assert.equal(isChordToken('Dead'), false);
+  assert.equal(extractChordLinePlacements('Fade into the cage tonight'), null);
+});
+
+

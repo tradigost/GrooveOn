@@ -19,6 +19,7 @@ import {
 } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
 import { GrooveOnLogo } from './GrooveOnLogo';
+import { useI18n } from '../i18n';
 
 const SongFormatGuideModal = lazy(() =>
   import('./SongFormatGuideModal').then((m) => ({ default: m.SongFormatGuideModal })),
@@ -41,7 +42,7 @@ interface SetlistBuilderViewProps {
 }
 
 export function SetlistBuilderView({
-  bandName = 'GrooveOn Sahne',
+  bandName,
   setlists,
   activeSetlistId,
   songs,
@@ -52,6 +53,8 @@ export function SetlistBuilderView({
   onOpenRepertoire,
   onPreviewExampleSong,
 }: SetlistBuilderViewProps) {
+  const { locale, t } = useI18n();
+  const effectiveBandName = bandName ?? t('setlist.defaultBandName');
   const isLeader = effectiveRole === 'leader';
   const [selectedId, setSelectedId] = useState<string>(activeSetlistId || setlists[0]?.id || '');
   const [creatingNew, setCreatingNew] = useState(false);
@@ -125,9 +128,9 @@ export function SetlistBuilderView({
       id: `brk-${Date.now().toString(36)}`,
       type: 'break',
       songId: '',
-      label: `${minutes} Dk Set Arası / Mola`,
+      label: t('setlist.breakLabel', { minutes }),
       durationSec: minutes * 60,
-      note: 'Enstrüman akort & dinlenme',
+      note: t('setlist.breakDefaultNote'),
     };
     updateCurrentItems([...currentSetlist.items, item]);
   }
@@ -164,7 +167,7 @@ export function SetlistBuilderView({
         {/* LEFT COLUMN: SETLIST DIRECTORY */}
         <div className="lg:col-span-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-xl font-display font-bold text-white">Konser Setlistleri</h1>
+            <h1 className="text-xl font-display font-bold text-white">{t('setlist.title')}</h1>
             {isLeader && (
               <button
                 type="button"
@@ -176,7 +179,7 @@ export function SetlistBuilderView({
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black rounded-full transition-all whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Yeni Setlist
+                {t('setlist.create')}
               </button>
             )}
           </div>
@@ -186,10 +189,10 @@ export function SetlistBuilderView({
               onSubmit={handleCreateSetlist}
               className="bg-[#181818] border border-[#1DB954]/40 rounded-2xl p-4 space-y-3"
             >
-              <h2 className="text-sm font-semibold text-white">Yeni Konser Programı</h2>
+              <h2 className="text-sm font-semibold text-white">{t('setlist.newProgramTitle')}</h2>
               <div>
                 <label htmlFor="new-setlist-name" className="block text-xs text-[#B3B3B3] mb-1">
-                  Setlist Adı *
+                  {t('setlist.nameLabel')}
                 </label>
                 <input
                   id="new-setlist-name"
@@ -198,14 +201,14 @@ export function SetlistBuilderView({
                   maxLength={100}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Örn: Cumartesi Festival Sahne"
+                  placeholder={t('setlist.namePlaceholder')}
                   className="w-full min-h-[42px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label htmlFor="new-setlist-venue" className="block text-xs text-[#B3B3B3] mb-1">
-                    Mekan
+                    {t('setlist.venue')}
                   </label>
                   <input
                     id="new-setlist-venue"
@@ -213,13 +216,13 @@ export function SetlistBuilderView({
                     maxLength={100}
                     value={newVenue}
                     onChange={(e) => setNewVenue(e.target.value)}
-                    placeholder="IF / Dorock"
+                    placeholder={t('setlist.venuePlaceholder')}
                     className="w-full min-h-[42px] bg-[#121212] border border-white/10 rounded-lg px-3 py-2 text-xs text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
                   />
                 </div>
                 <div>
                   <label htmlFor="new-setlist-date" className="block text-xs text-[#B3B3B3] mb-1">
-                    Tarih
+                    {t('setlist.date')}
                   </label>
                   <input
                     id="new-setlist-date"
@@ -236,13 +239,13 @@ export function SetlistBuilderView({
                   onClick={() => setCreatingNew(false)}
                   className="min-h-[38px] px-3.5 py-1.5 text-xs text-[#B3B3B3] hover:text-white rounded-full"
                 >
-                  Vazgeç
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="min-h-[38px] px-4 py-1.5 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] text-black rounded-full"
                 >
-                  Oluştur
+                  {t('setlist.createSubmit')}
                 </button>
               </div>
             </form>
@@ -271,14 +274,18 @@ export function SetlistBuilderView({
                     </span>
                     {isActiveStage && (
                       <span className="px-2 py-0.5 rounded-full bg-[#1DB954]/15 text-[11px] font-semibold text-[#1ED760] whitespace-nowrap shrink-0">
-                        Sahnede Aktif
+                        {t('setlist.active')}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2 mt-1 text-xs text-[#B3B3B3] font-mono tabular-nums">
-                    <span>{slStats.songCount} şarkı</span>
+                    <span>
+                      {slStats.songCount === 1
+                        ? t('setlist.songCountSingle')
+                        : t('setlist.songCountPlural', { count: slStats.songCount })}
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span>{formatSetlistTotalDuration(slStats.totalSeconds)}</span>
+                    <span>{formatSetlistTotalDuration(slStats.totalSeconds, locale)}</span>
                     {sl.venue && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -296,7 +303,7 @@ export function SetlistBuilderView({
         <div className="lg:col-span-8 space-y-5">
           {!currentSetlist ? (
             <div className="bg-[#181818] border border-white/8 rounded-2xl p-10 text-center text-sm text-[#B3B3B3]">
-              Düzenlemek için soldan bir setlist seçin veya yeni bir konser setlisti oluşturun.
+              {t('setlist.selectPrompt')}
             </div>
           ) : (
             <>
@@ -335,7 +342,7 @@ export function SetlistBuilderView({
                         className="inline-flex items-center gap-2 min-h-[48px] px-5 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap"
                       >
                         <Play className="w-4 h-4 fill-current" />
-                        Bu Setlist ile Sahneye Çık
+                        {t('setlist.setActive')}
                       </button>
                     )}
 
@@ -351,21 +358,21 @@ export function SetlistBuilderView({
                             }}
                             className="min-h-[44px] px-4 text-xs font-bold bg-[#F15E6C] text-black rounded-full"
                           >
-                            Onayla
+                            {t('setlist.confirmDelete')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="min-h-[44px] px-3.5 text-xs bg-[#282828] text-white rounded-full"
                           >
-                            İptal
+                            {t('setlist.cancelDelete')}
                           </button>
                         </div>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(currentSetlist.id)}
-                          aria-label={`${currentSetlist.name} setlistini sil`}
+                          aria-label={t('setlist.deleteAria', { name: currentSetlist.name })}
                           className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 border border-white/10 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -378,26 +385,26 @@ export function SetlistBuilderView({
                 {/* Numeric summary + BPM Energy Curve */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-white/8">
                   <div>
-                    <p className="text-xs text-[#B3B3B3]">Toplam Süre</p>
+                    <p className="text-xs text-[#B3B3B3]">{t('setlist.totalDuration')}</p>
                     <p className="text-lg font-mono font-bold text-white tabular-nums mt-0.5" data-testid="setlist-total-duration">
-                      {formatSetlistTotalDuration(stats.totalSeconds)}
+                      {formatSetlistTotalDuration(stats.totalSeconds, locale)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#B3B3B3]">Şarkı Sayısı</p>
+                    <p className="text-xs text-[#B3B3B3]">{t('setlist.songCountLabel')}</p>
                     <p className="text-lg font-mono font-bold text-white tabular-nums mt-0.5" data-testid="setlist-song-count">
                       {stats.songCount}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#B3B3B3]">Ortalama Tempo</p>
+                    <p className="text-xs text-[#B3B3B3]">{t('setlist.averageTempo')}</p>
                     <p className="text-lg font-mono font-bold text-[#1ED760] tabular-nums mt-0.5">
                       {stats.averageBpm > 0 ? `${stats.averageBpm} BPM` : '-'}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#B3B3B3]">Tempo Enerji Akışı</p>
-                    <div className="flex items-end gap-1 h-7 mt-1" aria-label="Setlist tempo enerji grafiği">
+                    <p className="text-xs text-[#B3B3B3]">{t('setlist.energyFlow')}</p>
+                    <div className="flex items-end gap-1 h-7 mt-1" aria-label={t('setlist.energyChartAria')}>
                       {stats.energyProfile.length === 0 ? (
                         <span className="text-xs text-[#6A6A6A]">—</span>
                       ) : (
@@ -406,7 +413,7 @@ export function SetlistBuilderView({
                           return (
                             <span
                               key={idx}
-                              title={bpmVal === 0 ? 'Ara / Mola' : `${bpmVal} BPM`}
+                              title={bpmVal === 0 ? t('setlist.breakChartTitle') : `${bpmVal} BPM`}
                               className={`flex-1 max-w-[12px] rounded-xs ${
                                 bpmVal === 0 ? 'bg-[#6A6A6A]/50' : bpmVal >= 125 ? 'bg-[#FFA42B]' : 'bg-[#1DB954]'
                               }`}
@@ -435,7 +442,7 @@ export function SetlistBuilderView({
                         className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5 text-[#1ED760]" />
-                        Repertuardan Şarkı Ekle
+                        {t('setlist.addSong')}
                       </button>
                       <button
                         type="button"
@@ -444,7 +451,7 @@ export function SetlistBuilderView({
                         className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-medium bg-[#181818] hover:bg-[#242424] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
                       >
                         <Coffee className="w-3.5 h-3.5 text-[#FFA42B]" />
-                        15 Dk Ara Ekle
+                        {t('setlist.addBreak15')}
                       </button>
                     </>
                   )}
@@ -455,7 +462,7 @@ export function SetlistBuilderView({
                     className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-medium bg-[#181818] hover:bg-[#242424] text-[#1ED760] border border-[#1DB954]/30 rounded-full transition-colors whitespace-nowrap"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
-                    Şarkı Ekleme Şablonu &amp; Rehber
+                    {t('setlist.guideBtn')}
                   </button>
                   <button
                     type="button"
@@ -467,12 +474,12 @@ export function SetlistBuilderView({
                     className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-[#242424] hover:bg-[#282828] text-white border border-white/10 rounded-full transition-colors whitespace-nowrap"
                   >
                     <Printer className="w-3.5 h-3.5 text-[#1ED760]" />
-                    Sahne Kağıdı / PDF
+                    {t('setlist.printSheet')}
                   </button>
                 </div>
                 {isLeader && (
                   <span className="text-xs text-[#6A6A6A]">
-                    Oklarla sırayı değiştir · Değişiklikler ekiple anlık eşitlenir
+                    {t('setlist.reorderHint')}
                   </span>
                 )}
               </div>
@@ -481,13 +488,13 @@ export function SetlistBuilderView({
               {songPickerOpen && isLeader && (
                 <div className="bg-[#181818] border border-[#1DB954]/35 rounded-2xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold text-[#1ED760]">Repertuardan Seç</h3>
+                    <h3 className="text-xs font-semibold text-[#1ED760]">{t('setlist.pickerTitle')}</h3>
                     <button
                       type="button"
                       onClick={() => setSongPickerOpen(false)}
                       className="min-h-[36px] px-3 text-xs text-[#B3B3B3] hover:text-white rounded-full"
                     >
-                      Kapat
+                      {t('common.close')}
                     </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pt-1">
@@ -501,7 +508,7 @@ export function SetlistBuilderView({
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-white truncate">{song.title}</p>
                           <p className="text-xs font-mono text-[#B3B3B3] tabular-nums">
-                            {song.key} · {song.bpm} BPM · {formatDuration(song.durationSec)}
+                            {song.key} · {song.bpm} BPM · {formatDuration(song.durationSec, locale)}
                           </p>
                         </div>
                         <Plus className="w-4 h-4 text-[#1ED760] shrink-0" />
@@ -516,7 +523,7 @@ export function SetlistBuilderView({
                 {currentSetlist.items.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[#B3B3B3]">
                     <GrooveOnLogo variant="mono-muted" className="w-10 h-10 mx-auto mb-2.5" />
-                    Bu setlist henüz boş. Yukarıdan repertuardaki şarkıları ekleyin.
+                    {t('setlist.empty')}
                   </div>
                 ) : (
                   currentSetlist.items.map((item, idx) => {
@@ -537,13 +544,13 @@ export function SetlistBuilderView({
                                 <Coffee className="w-4 h-4 shrink-0" />
                                 <span className="text-sm font-semibold">{item.label}</span>
                                 <span className="text-xs font-mono text-[#B3B3B3] tabular-nums">
-                                  ({formatDuration(item.durationSec)})
+                                  ({formatDuration(item.durationSec, locale)})
                                 </span>
                               </div>
                             ) : (
                               <>
                                 <p className="text-sm font-semibold text-white truncate">
-                                  {song ? song.title : 'Silinmiş Şarkı'}
+                                  {song ? song.title : t('print.deletedSong')}
                                 </p>
                                 {song && (
                                   <div className="flex items-center gap-2 text-xs text-[#B3B3B3] font-mono tabular-nums mt-0.5">
@@ -551,11 +558,13 @@ export function SetlistBuilderView({
                                     <span aria-hidden="true">·</span>
                                     <span>{song.bpm} BPM</span>
                                     <span aria-hidden="true">·</span>
-                                    <span>{formatDuration(song.durationSec)}</span>
+                                    <span>{formatDuration(song.durationSec, locale)}</span>
                                     {song.capo > 0 && (
                                       <>
                                         <span aria-hidden="true">·</span>
-                                        <span className="text-[#FFA42B]">Kapo {song.capo}</span>
+                                        <span className="text-[#FFA42B]">
+                                          {t('print.capoBadge', { capo: song.capo })}
+                                        </span>
                                       </>
                                     )}
                                   </div>
@@ -567,8 +576,8 @@ export function SetlistBuilderView({
                                 type="text"
                                 value={item.note}
                                 onChange={(e) => handleUpdateItemNote(item.id, e.target.value)}
-                                placeholder="Geçiş notu ekle (örn: direkt bağla, akustik giriş)..."
-                                aria-label={`${idx + 1}. sıra geçiş notu`}
+                                placeholder={t('setlist.transitionNotePlaceholder')}
+                                aria-label={t('setlist.transitionNoteAria', { index: idx + 1 })}
                                 className="mt-1.5 w-full max-w-md bg-transparent border-b border-white/10 focus:border-[#1DB954] text-xs text-[#B3B3B3] focus:text-white placeholder:text-[#6A6A6A] py-1 focus:outline-none"
                               />
                             ) : (
@@ -583,7 +592,7 @@ export function SetlistBuilderView({
                               type="button"
                               disabled={idx === 0}
                               onClick={() => handleMoveItem(idx, -1)}
-                              aria-label={`${idx + 1}. sırayı yukarı taşı`}
+                              aria-label={t('setlist.moveUpAria', { index: idx + 1 })}
                               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] disabled:opacity-30 text-white transition-colors"
                             >
                               <ArrowUp className="w-4 h-4" />
@@ -592,7 +601,7 @@ export function SetlistBuilderView({
                               type="button"
                               disabled={idx === currentSetlist.items.length - 1}
                               onClick={() => handleMoveItem(idx, 1)}
-                              aria-label={`${idx + 1}. sırayı aşağı taşı`}
+                              aria-label={t('setlist.moveDownAria', { index: idx + 1 })}
                               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] disabled:opacity-30 text-white transition-colors"
                             >
                               <ArrowDown className="w-4 h-4" />
@@ -600,7 +609,7 @@ export function SetlistBuilderView({
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(item.id)}
-                              aria-label={`${idx + 1}. sırayı setlistten çıkar`}
+                              aria-label={t('setlist.removeItemAria', { index: idx + 1 })}
                               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#F15E6C]/15 text-[#B3B3B3] hover:text-[#F15E6C] transition-colors"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -641,7 +650,7 @@ export function SetlistBuilderView({
         )}
         {printModalOpen && currentSetlist && (
           <SetlistPrintModal
-            bandName={bandName}
+            bandName={effectiveBandName}
             setlist={currentSetlist}
             songsById={songsById}
             onClose={() => setPrintModalOpen(false)}

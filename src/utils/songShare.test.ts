@@ -105,3 +105,35 @@ test('sanitizeImportedSong clamps fields to Firestore rules and share formatters
   assert.ok(repTxt.includes('Sahne — Repertuar (1 Şarkı)'));
   assert.ok(repTxt.includes('1. Bir Derdim Var'));
 });
+
+test('songShare supports English locale labels while preserving canonical category fallback', () => {
+  const sanitizedEn = sanitizeImportedSong({ title: 'Midnight Drive' }, 'en');
+  assert.ok(sanitizedEn);
+  assert.equal(sanitizedEn!.artist, 'Unknown Artist');
+  assert.equal(sanitizedEn!.category, 'Türkçe Rock');
+
+  const songWithCapo: Song = { ...SAMPLE_SONG, capo: 2 };
+  const enSongTxt = formatSongShareText(
+    songWithCapo,
+    'https://grooveon.app/?importSong=xyz',
+    'en',
+  );
+  assert.ok(enSongTxt.includes('Key: Dm · 120 BPM · 3:35 · Capo 2'));
+  assert.ok(enSongTxt.includes('Stage Note: Giriş gitar clean'));
+  assert.ok(enSongTxt.includes('One-tap add to GrooveOn:'));
+
+  const enRepTxt = formatRepertoireShareText(
+    'Night Shift',
+    [SAMPLE_SONG, songWithCapo],
+    'https://grooveon.app/?importRepertoire=xyz',
+    'en',
+  );
+  assert.ok(enRepTxt.includes('Night Shift — Repertoire (2 Songs)'));
+  assert.ok(enRepTxt.includes('Add Repertoire to GrooveOn:'));
+
+  const fromRaw = parseImportedTextOrJson('[Intro]\n[Am] [G] [F]', 'en');
+  assert.equal(fromRaw?.kind, 'chordpro');
+  assert.equal(fromRaw?.songs[0].title, 'Shared Song');
+  assert.equal(fromRaw?.songs[0].artist, 'Shared');
+});
+

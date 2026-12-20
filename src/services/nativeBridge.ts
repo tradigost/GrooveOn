@@ -6,6 +6,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { KeepAwake } from '@capacitor-community/keep-awake';
 import { STAGE_STATUS_BAR_COLOR } from '../theme/tokens';
+import { getStoredLocale, translate, type Locale } from '../i18n';
 import { extractInviteCodeFromUrl } from '../utils/mobileLinks';
 
 export type HapticKind = 'light' | 'medium' | 'heavy' | 'success' | 'warning';
@@ -175,7 +176,9 @@ export interface WakeLockAcquireResult {
 
 let sharedWebSentinel: WebWakeLockSentinel | null = null;
 
-export async function acquireScreenWakeLock(): Promise<WakeLockAcquireResult> {
+export async function acquireScreenWakeLock(locale?: Locale): Promise<WakeLockAcquireResult> {
+  const activeLocale = locale ?? getStoredLocale();
+
   if (isNativeMobile()) {
     try {
       await KeepAwake.keepAwake();
@@ -183,7 +186,7 @@ export async function acquireScreenWakeLock(): Promise<WakeLockAcquireResult> {
     } catch {
       return {
         active: false,
-        warning: 'Ekran uyanık tutma başlatılamadı.',
+        warning: translate(activeLocale, 'wakeLock.nativeFailed'),
       };
     }
   }
@@ -201,12 +204,12 @@ export async function acquireScreenWakeLock(): Promise<WakeLockAcquireResult> {
     }
     return {
       active: true,
-      warning: 'Tarayıcı Wake Lock desteklemiyor — ekran koruyucuyu cihaz ayarından kapatın.',
+      warning: translate(activeLocale, 'wakeLock.unsupported'),
     };
   } catch {
     return {
       active: false,
-      warning: 'Ekran kilidi açılamadı.',
+      warning: translate(activeLocale, 'wakeLock.acquireFailed'),
     };
   }
 }
@@ -232,12 +235,14 @@ export async function releaseScreenWakeLock(): Promise<void> {
   }
 }
 
-export function createWakeLockManager() {
+export function createWakeLockManager(locale?: Locale) {
   let wantActive = false;
   let sentinel: WebWakeLockSentinel | null = null;
   let listenerAttached = false;
+  const resolveLocale = (): Locale => locale ?? getStoredLocale();
 
   const requestWebLock = async (): Promise<WakeLockAcquireResult> => {
+    const activeLocale = resolveLocale();
     try {
       const nav = navigator as Navigator & {
         wakeLock?: { request: (type: 'screen') => Promise<WebWakeLockSentinel> };
@@ -248,12 +253,12 @@ export function createWakeLockManager() {
       }
       return {
         active: true,
-        warning: 'Tarayıcı Wake Lock desteklemiyor — ekran koruyucuyu cihaz ayarından kapatın.',
+        warning: translate(activeLocale, 'wakeLock.unsupported'),
       };
     } catch {
       return {
         active: false,
-        warning: 'Ekran kilidi açılamadı.',
+        warning: translate(activeLocale, 'wakeLock.acquireFailed'),
       };
     }
   };
@@ -293,7 +298,10 @@ export function createWakeLockManager() {
         } catch {
           wantActive = false;
           detachVisibilityListener();
-          return { active: false, warning: 'Ekran kilidi açılamadı.' };
+          return {
+            active: false,
+            warning: translate(resolveLocale(), 'wakeLock.acquireFailed'),
+          };
         }
       }
 

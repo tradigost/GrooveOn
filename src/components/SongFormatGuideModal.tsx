@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Check, Copy, Play, Plus, Timer, X } from 'lucide-react';
 import {
-  BLANK_SONG_TEMPLATE,
-  CHORDPRO_FORMAT_RULES,
-  PUBLIC_DOMAIN_EXAMPLE_CONTENT,
-  PUBLIC_DOMAIN_EXAMPLE_SONG,
+  getBlankSongTemplate,
+  getChordProFormatRules,
+  getPublicDomainExampleSong,
 } from '../data/songTemplates';
-import { parseChordPro } from '../utils/musicTheory';
+import { formatDuration, parseChordPro } from '../utils/musicTheory';
 import { triggerHaptic } from '../services/nativeBridge';
 import { FormattedLyricText } from './FormattedLyricText';
+import { useI18n } from '../i18n';
 
 interface SongFormatGuideModalProps {
   onClose: () => void;
@@ -21,11 +21,24 @@ export function SongFormatGuideModal({
   onStartNewWithTemplate,
   onPreviewExampleOnStage,
 }: SongFormatGuideModalProps) {
+  const { locale, t } = useI18n();
   const [copiedMode, setCopiedMode] = useState<'none' | 'example' | 'blank'>('none');
-  const [activeExampleTab, setActiveExampleTab] = useState<'katibim' | 'blank'>('katibim');
+  const [activeExampleTab, setActiveExampleTab] = useState<'example' | 'blank'>('example');
 
-  const activeText =
-    activeExampleTab === 'katibim' ? PUBLIC_DOMAIN_EXAMPLE_CONTENT : BLANK_SONG_TEMPLATE;
+  const exampleSong = useMemo(() => getPublicDomainExampleSong(locale), [locale]);
+  const blankTemplate = useMemo(() => getBlankSongTemplate(locale), [locale]);
+  const formatRules = useMemo(() => getChordProFormatRules(locale), [locale]);
+
+  const cleanExampleTitle = useMemo(
+    () => exampleSong.title.replace(/\s*\((?:Örnek Şablon|Example Template)\)\s*$/i, ''),
+    [exampleSong.title],
+  );
+  const cleanExampleArtist = useMemo(
+    () => exampleSong.artist.split('—')[0].trim() || exampleSong.artist,
+    [exampleSong.artist],
+  );
+
+  const activeText = activeExampleTab === 'example' ? exampleSong.content : blankTemplate;
 
   const previewLines = useMemo(() => parseChordPro(activeText, 0), [activeText]);
 
@@ -57,17 +70,17 @@ export function SongFormatGuideModal({
             <BookOpen className="w-5 h-5 text-[#1ED760] shrink-0" />
             <div className="min-w-0">
               <h2 id="guide-modal-title" className="text-lg font-display font-bold text-white truncate">
-                Şarkı & Setlist Hazırlama Rehberi
+                {t('guide.title')}
               </h2>
               <p className="text-xs text-[#B3B3B3] truncate">
-                Söz, akor ve sahne notlarını doğru formatta girip canlı setlist oluşturma şablonu
+                {t('guide.subtitle')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Rehberi kapat"
+            aria-label={t('guide.closeAria')}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828] transition-colors"
           >
             <X className="w-5 h-5" />
@@ -77,42 +90,42 @@ export function SongFormatGuideModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
           {/* 3-Step Workflow */}
-          <section aria-label="Setlist oluşturma adımları">
+          <section aria-label={t('guide.stepsSectionAria')}>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#B3B3B3] mb-3">
-              3 Adımda Konser Setlisti Nasıl Oluşturulur?
+              {t('guide.stepsHeading')}
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="bg-[#121212] border border-white/8 rounded-xl p-4 space-y-1.5">
-                <p className="text-xs font-mono font-bold text-[#1ED760]">ADIM 01</p>
-                <p className="text-sm font-semibold text-white">Repertuara Şarkı Ekle</p>
+                <p className="text-xs font-mono font-bold text-[#1ED760]">{t('guide.step1Badge')}</p>
+                <p className="text-sm font-semibold text-white">{t('guide.step1Title')}</p>
                 <p className="text-xs text-[#B3B3B3] leading-relaxed">
-                  Repertuar sekmesinden şarkı adı, sanatçı, orijinal ton (Dm), BPM ve süreyi gir. Söz ve akorları aşağıdaki şablona göre yapıştır.
+                  {t('guide.step1Desc')}
                 </p>
               </div>
               <div className="bg-[#121212] border border-white/8 rounded-xl p-4 space-y-1.5">
-                <p className="text-xs font-mono font-bold text-[#1ED760]">ADIM 02</p>
-                <p className="text-sm font-semibold text-white">Setlistte Sırala & Not Ekle</p>
+                <p className="text-xs font-mono font-bold text-[#1ED760]">{t('guide.step2Badge')}</p>
+                <p className="text-sm font-semibold text-white">{t('guide.step2Title')}</p>
                 <p className="text-xs text-[#B3B3B3] leading-relaxed">
-                  Setlistler sekmesinden yeni program aç, repertuardan şarkıları ekle, oklarla sırayı ayarla ve gerekirse araya 15 dk mola koy.
+                  {t('guide.step2Desc')}
                 </p>
               </div>
               <div className="bg-[#121212] border border-white/8 rounded-xl p-4 space-y-1.5">
-                <p className="text-xs font-mono font-bold text-[#1ED760]">ADIM 03</p>
-                <p className="text-sm font-semibold text-white">Sahneye Çık & Canlı Yönet</p>
+                <p className="text-xs font-mono font-bold text-[#1ED760]">{t('guide.step3Badge')}</p>
+                <p className="text-sm font-semibold text-white">{t('guide.step3Title')}</p>
                 <p className="text-xs text-[#B3B3B3] leading-relaxed">
-                  "Bu Setlist ile Sahneye Çık" butonuna bas. WhatsApp davetiyle katılan tüm ekip üyeleri çalan ve sıradaki şarkıyı canlı takip eder.
+                  {t('guide.step3Desc')}
                 </p>
               </div>
             </div>
           </section>
 
           {/* Syntax Reference */}
-          <section aria-label="Söz ve akor yazım kuralları">
+          <section aria-label={t('guide.rulesSectionAria')}>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#B3B3B3] mb-3">
-              Söz & Akor Yazım Kuralları (ChordPro)
+              {t('guide.rulesHeading')}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {CHORDPRO_FORMAT_RULES.map((rule) => (
+              {formatRules.map((rule) => (
                 <div
                   key={rule.title}
                   className="bg-[#121212] border border-white/8 rounded-xl px-4 py-3 space-y-1"
@@ -130,29 +143,33 @@ export function SongFormatGuideModal({
           </section>
 
           {/* Interactive Live Example: Public Domain Song vs Blank Template */}
-          <section aria-label="Örnek şarkı şablonu" className="space-y-3">
+          <section aria-label={t('guide.exampleSectionAria')} className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-display font-bold text-white">
-                  Canlı Örnek: {PUBLIC_DOMAIN_EXAMPLE_SONG.title.replace(' (Örnek Şablon)', '')} (Telifsiz Anonim)
+                  {t('guide.liveExampleTitle', { title: cleanExampleTitle })}
                 </h3>
                 <p className="text-xs text-[#B3B3B3]">
-                  Sol taraftaki metni girdiğinde, sağ taraftaki gibi canlı sahne ekranına dönüşür.
+                  {t('guide.liveExampleSubtitle')}
                 </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                <div className="flex items-center p-1 bg-[#121212] border border-white/10 rounded-full" role="group" aria-label="Şablon seçimi">
+                <div
+                  className="flex items-center p-1 bg-[#121212] border border-white/10 rounded-full"
+                  role="group"
+                  aria-label={t('guide.templateSelectAria')}
+                >
                   <button
                     type="button"
-                    onClick={() => setActiveExampleTab('katibim')}
+                    onClick={() => setActiveExampleTab('example')}
                     className={`px-3 py-1.5 text-xs font-semibold rounded-full transition-colors whitespace-nowrap ${
-                      activeExampleTab === 'katibim'
+                      activeExampleTab === 'example'
                         ? 'bg-white text-black'
                         : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
-                    Örnek: Kâtibim
+                    {t('guide.tabExample')}
                   </button>
                   <button
                     type="button"
@@ -163,44 +180,52 @@ export function SongFormatGuideModal({
                         : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
-                    Boş Şablon
+                    {t('guide.tabBlank')}
                   </button>
                 </div>
 
                 <button
                   type="button"
                   onClick={() =>
-                    handleCopy(activeText, activeExampleTab === 'katibim' ? 'example' : 'blank')
+                    handleCopy(activeText, activeExampleTab === 'example' ? 'example' : 'blank')
                   }
                   className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium bg-[#282828] hover:bg-[#333333] text-white rounded-full transition-colors whitespace-nowrap"
                 >
                   {copiedMode !== 'none' ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-[#1ED760]" />
-                      Kopyalandı
+                      {t('common.copied')}
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5 text-[#1ED760]" />
-                      Şablonu Kopyala
+                      {t('guide.copyTemplateBtn')}
                     </>
                   )}
                 </button>
               </div>
             </div>
 
-            {/* Metadata reference strip for Katibim */}
-            {activeExampleTab === 'katibim' && (
+            {/* Metadata reference strip for Public Domain example */}
+            {activeExampleTab === 'example' && (
               <div className="flex items-center flex-wrap gap-x-4 gap-y-1 px-4 py-2.5 bg-[#121212] border border-white/8 rounded-xl text-xs text-white font-mono">
                 <span>
-                  <span className="text-[#B3B3B3] font-sans">Şarkı:</span> Üsküdar'a Gider İken
+                  <span className="text-[#B3B3B3] font-sans">{t('guide.metaSongLabel')}</span>{' '}
+                  {cleanExampleTitle}
                 </span>
                 <span>
-                  <span className="text-[#B3B3B3] font-sans">Sanatçı:</span> Anonim
+                  <span className="text-[#B3B3B3] font-sans">{t('guide.metaArtistLabel')}</span>{' '}
+                  {cleanExampleArtist}
                 </span>
-                <span className="text-[#1ED760]">Ton: {PUBLIC_DOMAIN_EXAMPLE_SONG.key}</span>
-                <span>{PUBLIC_DOMAIN_EXAMPLE_SONG.bpm} BPM</span>
-                <span>Süre: 3:20</span>
+                <span className="text-[#1ED760]">
+                  {t('guide.metaKeyLabel', { key: exampleSong.key })}
+                </span>
+                <span>{exampleSong.bpm} BPM</span>
+                <span>
+                  {t('guide.metaDurationLabel', {
+                    duration: formatDuration(exampleSong.durationSec, locale),
+                  })}
+                </span>
               </div>
             )}
 
@@ -208,7 +233,7 @@ export function SongFormatGuideModal({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="flex flex-col">
                 <span className="text-xs font-medium text-[#B3B3B3] mb-1.5">
-                  1. Editöre Yazacağın Metin
+                  {t('guide.splitEditorHeading')}
                 </span>
                 <pre className="flex-1 bg-[#0A0A0A] border border-white/10 rounded-xl p-4 text-xs font-mono text-white leading-relaxed overflow-auto max-h-[340px] whitespace-pre-wrap">
                   {activeText}
@@ -217,7 +242,7 @@ export function SongFormatGuideModal({
 
               <div className="flex flex-col">
                 <span className="text-xs font-medium text-[#B3B3B3] mb-1.5">
-                  2. Sahnede Görünecek Hali
+                  {t('guide.splitStageHeading')}
                 </span>
                 <div className="flex-1 bg-[#0A0A0A] border border-white/10 rounded-xl p-4 overflow-y-auto max-h-[340px] space-y-2.5">
                   {previewLines.map((line, i) => {
@@ -251,7 +276,7 @@ export function SongFormatGuideModal({
                           <Timer className="w-3.5 h-3.5 shrink-0" />
                           <span>{line.pauseLabel}</span>
                           <span className="font-mono bg-black/40 px-2 py-0.5 rounded-full">
-                            {line.pauseDurationSec} sn
+                            {line.pauseDurationSec} {t('stage.secondsShort')}
                           </span>
                         </div>
                       );
@@ -259,7 +284,7 @@ export function SongFormatGuideModal({
 
                     const isChordOnly =
                       line.tokens.length > 0 &&
-                      line.tokens.every((t) => t.chord !== null && t.lyric.trim() === '');
+                      line.tokens.every((tok) => tok.chord !== null && tok.lyric.trim() === '');
 
                     if (isChordOnly) {
                       return (
@@ -280,7 +305,7 @@ export function SongFormatGuideModal({
                       );
                     }
 
-                    const hasChords = line.tokens.some((t) => Boolean(t.chord));
+                    const hasChords = line.tokens.some((tok) => Boolean(tok.chord));
                     return (
                       <div key={i} className="flex flex-wrap items-end leading-snug">
                         {line.tokens.map((tok, ti) => (
@@ -311,7 +336,7 @@ export function SongFormatGuideModal({
         {/* Footer Actions */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 sm:px-6 py-4 border-t border-white/8 bg-[#121212] pb-safe shrink-0">
           <p className="text-xs text-[#B3B3B3]">
-            İpucu: Akor girmek istemezsen sadece düz şarkı sözü de yapıştırabilirsin.
+            {t('guide.footerTip')}
           </p>
           <div className="flex items-center gap-2.5 flex-wrap justify-end">
             {onPreviewExampleOnStage && (
@@ -321,7 +346,7 @@ export function SongFormatGuideModal({
                 className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/12 hover:bg-[#1DB954]/20 border border-[#1DB954]/30 rounded-full transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
-                Örnek Şarkıyı Sahnede Aç
+                {t('guide.previewOnStageBtn')}
               </button>
             )}
             {onStartNewWithTemplate && (
@@ -331,7 +356,7 @@ export function SongFormatGuideModal({
                 className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-bold text-black bg-[#1DB954] hover:bg-[#1ED760] rounded-full transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Şablonla Şarkı Ekle
+                {t('guide.startWithTemplateBtn')}
               </button>
             )}
             <button
@@ -339,7 +364,7 @@ export function SongFormatGuideModal({
               onClick={onClose}
               className="min-h-[44px] px-4 py-2 text-xs font-medium text-[#B3B3B3] hover:text-white bg-[#282828] rounded-full transition-colors"
             >
-              Kapat
+              {t('common.close')}
             </button>
           </div>
         </div>

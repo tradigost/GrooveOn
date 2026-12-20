@@ -24,9 +24,14 @@ import {
 } from './services/bandFirestore';
 import { initNativeShell, triggerHaptic } from './services/nativeBridge';
 import { SEED_BAND, SEED_MEMBERS, SEED_SETLISTS, SEED_SONGS } from './data/seedBandData';
-import { PUBLIC_DOMAIN_EXAMPLE_SONG } from './data/songTemplates';
+import { getPublicDomainExampleSong } from './data/songTemplates';
+import { translate, useI18n } from './i18n';
 import type { Band, BandMember, BandRole, LiveStageState, NavTab, Setlist, Song } from './types';
-import { formatFirebaseAuthError, formatFirestoreJoinError } from './utils/authErrors';
+import {
+  formatFirebaseAuthError,
+  formatFirestoreJoinError,
+  isGenericJoinError,
+} from './utils/authErrors';
 import { extractInviteCodeFromUrl } from './utils/mobileLinks';
 import { generateInviteCode, isValidInviteCode, normalizeInviteCode } from './utils/musicTheory';
 import { extractSharedImportFromUrl, type ImportedSongBundle } from './utils/songShare';
@@ -95,12 +100,17 @@ function loadDemoState(): DemoSnapshot {
 }
 
 export default function App() {
+  const { locale, setLocale, t } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
   const initialDemo = useMemo(() => loadDemoState(), []);
   const initialJoinCode = useMemo(() => readInitialInviteCode(), []);
   const initialSharedImport = useMemo(
     () =>
       extractSharedImportFromUrl(
         typeof window !== 'undefined' ? window.location.href : '',
+        localeRef.current,
       ),
     [],
   );
@@ -221,7 +231,7 @@ export default function App() {
         setStageLocked(false);
         setPendingJoinCode(code);
         setActiveTab('band');
-        showToast(`Davet kodu algılandı: ${code}`);
+        showToast(translate(localeRef.current, 'app.toastInviteDetected', { code }));
       },
       onHardwareBack: () => {
         if (stageLockedRef.current) {
@@ -247,10 +257,11 @@ export default function App() {
         const msg = formatFirebaseAuthError(
           error,
           typeof window !== 'undefined' ? window.location.hostname : '',
+          localeRef.current,
         );
         if (msg) setAuthError(msg);
       } else if (redirectUser) {
-        showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
+        showToast(translate(localeRef.current, 'app.toastGoogleConnected'));
       }
     });
     return () => {
@@ -271,7 +282,10 @@ export default function App() {
       }
 
       try {
-        await ensureUserProfile(nextUser.uid, nextUser.displayName || 'Müzisyen');
+        await ensureUserProfile(
+          nextUser.uid,
+          nextUser.displayName || translate(localeRef.current, 'band.defaultMusician'),
+        );
         const userBands = await loadUserBands(nextUser.uid);
         if (userBands.length > 0) {
           setCloudBands(userBands);
@@ -281,7 +295,8 @@ export default function App() {
           // Bootstrap a first cloud band from current demo repertoire so the leader is ready immediately
           const created = await createCloudBand({
             bandName: snapshot.band.name,
-            leaderName: nextUser.displayName || 'Grup Lideri',
+            leaderName:
+              nextUser.displayName || translate(localeRef.current, 'band.defaultLeader'),
             instrument: 'Elektro Gitar',
             initialSongs: snapshot.songs,
             initialSetlists: snapshot.setlists,
@@ -291,11 +306,11 @@ export default function App() {
         }
       } catch (err) {
         console.error('Cloud band init error:', err);
-        const formatted = formatFirestoreJoinError(err);
+        const loc = localeRef.current;
         setAuthError(
-          formatted.includes('Gruba katılırken')
-            ? 'Bulut grubu yüklenirken bir sorun oluştu. İnternet bağlantınızı ve oturumunuzu kontrol edin.'
-            : formatted,
+          isGenericJoinError(err)
+            ? translate(loc, 'app.errorCloudBandInit')
+            : formatFirestoreJoinError(err, loc),
         );
       }
     });
@@ -364,12 +379,13 @@ export default function App() {
     try {
       const mode = await signInWithGoogleSmart();
       if (mode === 'popup') {
-        showToast('Google hesabı bağlandı — canlı bulut senkronizasyonu aktif.');
+        showToast(t('app.toastGoogleConnected'));
       }
     } catch (err) {
       const msg = formatFirebaseAuthError(
         err,
         typeof window !== 'undefined' ? window.location.hostname : '',
+        locale,
       );
       if (msg) {
         setAuthError(msg);
@@ -381,21 +397,21 @@ export default function App() {
 
   async function handleSignOut() {
     await signOut(auth);
-    showToast('Oturum kapatıldı — yerel demo moduna geçildi.');
+    showToast(t('app.toastSignedOut'));
   }
 
   async function handleCreateNewCloudBand(bandName: string, instrument: string) {
     if (!user) return;
     const created = await createCloudBand({
       bandName,
-      leaderName: user.displayName || 'Grup Lideri',
+      leaderName: user.displayName || t('band.defaultLeader'),
       instrument,
       initialSongs: SEED_SONGS,
       initialSetlists: SEED_SETLISTS,
     });
     setCloudBands((prev) => [created, ...prev]);
     setActiveCloudBandId(created.id);
-    showToast(`"${created.name}" grubu oluşturuldu!`);
+    showToast(t('app.toastBandCreated', { name: created.name }));
   }
 
   async function handleJoinByCode(code: string, displayName: string, instrument: string) {
@@ -424,7 +440,7 @@ export default function App() {
       }
     }
     setActiveTab('stage');
-    showToast(`"${joined.name}" canlı sahnesine bağlandın!`);
+    showToast(t('app.toastBandJoined', { name: joined.name }));
   }
 
   function handleUpdateLiveState(nextLiveState: LiveStageState) {
@@ -440,13 +456,16 @@ export default function App() {
     if (isCloudMode && cloudBand) {
       try {
         await saveCloudSong(cloudBand.id, song, isNew);
-        showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
-      } catch (err) {
-        const formatted = formatFirestoreJoinError(err);
         showToast(
-          formatted.includes('Gruba katılırken')
-            ? 'Şarkı buluta kaydedilemedi. Lütfen internet bağlantınızı ve alan sınırlarını kontrol edin.'
-            : formatted,
+          isNew
+            ? t('app.toastSongAdded', { title: song.title })
+            : t('app.toastSongUpdated', { title: song.title }),
+        );
+      } catch (err) {
+        showToast(
+          isGenericJoinError(err)
+            ? t('app.toastSongCloudSaveFailed')
+            : formatFirestoreJoinError(err, locale),
         );
       }
       return;
@@ -455,7 +474,11 @@ export default function App() {
     setDemoSongs((prev) =>
       isNew ? [song, ...prev] : prev.map((s) => (s.id === song.id ? song : s)),
     );
-    showToast(isNew ? `"${song.title}" repertuara eklendi.` : `"${song.title}" güncellendi.`);
+    showToast(
+      isNew
+        ? t('app.toastSongAdded', { title: song.title })
+        : t('app.toastSongUpdated', { title: song.title }),
+    );
   }
 
   function clearImportUrlParams() {
@@ -475,7 +498,7 @@ export default function App() {
   function handleImportSharedSongs(importedSongs: Song[]) {
     if (importedSongs.length === 0) return;
     if (isCloudMode && effectiveRole !== 'leader') {
-      showToast('Aktif bulut grubuna şarkı ekleme yetkisi kurucudadır.');
+      showToast(t('app.toastImportLeaderOnly'));
       return;
     }
 
@@ -489,7 +512,11 @@ export default function App() {
     setPendingSharedImport(null);
     clearImportUrlParams();
     setActiveTab('repertoire');
-    showToast(`${importedSongs.length} şarkı repertuara eklendi!`);
+    showToast(
+      importedSongs.length === 1
+        ? t('app.toastSongsImportedSingle')
+        : t('app.toastSongsImported', { count: importedSongs.length }),
+    );
   }
 
   function handleDismissSharedImport() {
@@ -503,7 +530,7 @@ export default function App() {
     } else {
       setDemoSongs((prev) => prev.filter((s) => s.id !== songId));
     }
-    showToast('Şarkı repertuardan silindi.');
+    showToast(t('app.toastSongDeleted'));
   }
 
   function handleAddSongToActiveSetlist(song: Song) {
@@ -521,7 +548,7 @@ export default function App() {
       items: [...activeSetlist.items, nextItem].slice(0, 80),
     };
     handleSaveSetlist(updated, false);
-    showToast(`"${song.title}" aktif setliste eklendi.`);
+    showToast(t('app.toastAddedToSetlist', { title: song.title }));
   }
 
   function handlePlaySongNow(song: Song) {
@@ -549,7 +576,7 @@ export default function App() {
     } else {
       setDemoSetlists((prev) => prev.filter((s) => s.id !== setlistId));
     }
-    showToast('Setlist silindi.');
+    showToast(t('app.toastSetlistDeleted'));
   }
 
   function handleActivateSetlistForStage(setlist: Setlist) {
@@ -575,17 +602,17 @@ export default function App() {
       }));
     }
     setActiveTab('stage');
-    showToast(`"${setlist.name}" sahneye aktarıldı.`);
+    showToast(t('app.toastSetlistActivated', { name: setlist.name }));
   }
 
   async function handleRegenerateInviteCode() {
     if (isCloudMode && cloudBand) {
       const code = await regenerateCloudInviteCode(cloudBand);
-      showToast(`Yeni davet kodu oluşturuldu: ${code}`);
+      showToast(t('app.toastInviteRegenerated', { code }));
     } else {
       const code = generateInviteCode('SHN');
       setDemoBand((prev) => ({ ...prev, inviteCode: code }));
-      showToast(`Yeni davet kodu: ${code}`);
+      showToast(t('app.toastInviteRegeneratedDemo', { code }));
     }
   }
 
@@ -605,7 +632,7 @@ export default function App() {
     } else {
       setDemoMembers((prev) => prev.filter((m) => m.uid !== memberUid));
     }
-    showToast('Üye gruptan çıkarıldı.');
+    showToast(t('app.toastMemberRemoved'));
   }
 
   function handleAddDemoMember(name: string, instrument: string) {
@@ -631,10 +658,10 @@ export default function App() {
   }
 
   const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'stage', label: 'Canlı Sahne', icon: Radio },
-    { id: 'setlists', label: 'Setlistler', icon: ListMusic },
-    { id: 'repertoire', label: 'Repertuar', icon: Music },
-    { id: 'band', label: 'Grup & Davet', icon: Users },
+    { id: 'stage', label: t('nav.stage'), icon: Radio },
+    { id: 'setlists', label: t('nav.setlists'), icon: ListMusic },
+    { id: 'repertoire', label: t('nav.repertoire'), icon: Music },
+    { id: 'band', label: t('nav.band'), icon: Users },
   ];
 
   const hideShellChrome = activeTab === 'stage' && stageLocked;
@@ -644,7 +671,7 @@ export default function App() {
       {/* TOP BAR CONTRACT: Strictly 3 zones with safe-area padding */}
       {!hideShellChrome && (
         <header className="pt-safe shrink-0 bg-[#121212]/95 backdrop-blur-xl border-b border-white/8 z-30">
-          <div className="h-12 md:h-14 landscape-compact-header px-4 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
+          <div className="h-12 md:h-14 landscape-compact-header px-3 lg:px-8 flex items-center justify-between gap-2 md:gap-3 lg:gap-8">
             {/* Zone 1: Brand wordmark + Sahne Penası vector logo */}
             <button
               type="button"
@@ -656,7 +683,7 @@ export default function App() {
             </button>
 
             {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
-            <nav className="hidden md:flex items-center gap-7 h-full" aria-label="Ana gezinme">
+            <nav className="hidden md:flex items-center gap-3 lg:gap-7 h-full" aria-label={t('nav.mainAria')}>
               {navItems.map((item) => {
                 const active = activeTab === item.id;
                 return (
@@ -677,15 +704,54 @@ export default function App() {
               })}
             </nav>
 
-            {/* Zone 3: 1 primary Spotify Pill CTA */}
-            <div className="flex items-center shrink-0">
+            {/* Zone 3: Compact TR|EN Language Switcher + Primary Spotify Pill CTA */}
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                role="group"
+                aria-label={t('app.languageSwitcherAria')}
+                data-testid="language-switcher"
+                className="flex items-center bg-[#242424] border border-white/10 rounded-full p-0.5 min-h-[36px] shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setLocale('tr');
+                  }}
+                  aria-pressed={locale === 'tr'}
+                  data-testid="lang-btn-tr"
+                  className={`min-h-[30px] px-2 py-0.5 text-[11px] font-mono font-bold rounded-full transition-colors ${
+                    locale === 'tr'
+                      ? 'bg-white text-black'
+                      : 'text-[#B3B3B3] hover:text-white'
+                  }`}
+                >
+                  TR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void triggerHaptic('light');
+                    setLocale('en');
+                  }}
+                  aria-pressed={locale === 'en'}
+                  data-testid="lang-btn-en"
+                  className={`min-h-[30px] px-2 py-0.5 text-[11px] font-mono font-bold rounded-full transition-colors ${
+                    locale === 'en'
+                      ? 'bg-white text-black'
+                      : 'text-[#B3B3B3] hover:text-white'
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => handleSwitchTab('band')}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-4 py-1.5 text-xs font-bold text-black bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 lg:px-4 py-1.5 text-xs font-bold text-black bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                WhatsApp Davet
+                {t('app.whatsappInvite')}
               </button>
             </div>
           </div>
@@ -699,9 +765,7 @@ export default function App() {
           className="px-4 lg:px-8 py-1.5 bg-[#242424] border-b border-white/10 text-xs text-[#FFA42B] flex items-center gap-2 shrink-0"
         >
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">
-            Çevrimdışı mod — Repertuar ve aktif setlist yerel önbellekten çalışıyor
-          </span>
+          <span className="truncate">{t('app.offlineBanner')}</span>
         </div>
       )}
 
@@ -709,7 +773,7 @@ export default function App() {
         <div role="alert" className="px-4 lg:px-8 py-2 bg-[#F15E6C]/15 border-b border-[#F15E6C]/30 text-xs text-[#F15E6C] flex items-center justify-between shrink-0">
           <span>{authError}</span>
           <button type="button" onClick={() => setAuthError('')} className="underline ml-4 font-semibold">
-            Kapat
+            {t('app.close')}
           </button>
         </div>
       )}
@@ -717,7 +781,7 @@ export default function App() {
       {pendingSharedImport && (
         <div
           role="region"
-          aria-label="Paylaşılan şarkı içe aktarma"
+          aria-label={t('nav.sharedImportAria')}
           data-testid="shared-import-banner"
           className="px-4 lg:px-8 py-3 bg-[#181818] border-b border-[#1DB954]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0"
         >
@@ -726,8 +790,8 @@ export default function App() {
             <div className="text-xs text-white min-w-0">
               <strong className="text-[#1ED760] mr-1.5">
                 {pendingSharedImport.songs.length === 1
-                  ? 'Paylaşılan Şarkı:'
-                  : `Paylaşılan Repertuar (${pendingSharedImport.songs.length} şarkı):`}
+                  ? t('app.sharedSongBanner')
+                  : t('app.sharedRepertoireBanner', { count: pendingSharedImport.songs.length })}
               </strong>
               <span className="text-[#B3B3B3]">
                 {pendingSharedImport.songs
@@ -744,7 +808,7 @@ export default function App() {
               onClick={handleDismissSharedImport}
               className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium bg-[#242424] hover:bg-[#282828] text-[#B3B3B3] hover:text-white rounded-full"
             >
-              Vazgeç
+              {t('app.dismiss')}
             </button>
             <button
               type="button"
@@ -752,7 +816,7 @@ export default function App() {
               data-testid="confirm-shared-import-btn"
               className="min-h-[36px] px-4 py-1.5 text-xs font-bold bg-[#1DB954] hover:bg-[#1ED760] text-black rounded-full"
             >
-              Repertuara Ekle
+              {t('app.addToRepertoire')}
             </button>
           </div>
         </div>
@@ -794,7 +858,7 @@ export default function App() {
           fallback={
             <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#121212] text-sm text-[#B3B3B3]">
               <GrooveOnLogo className="w-10 h-10 animate-pulse" />
-              <span>Yükleniyor...</span>
+              <span>{t('app.loading')}</span>
             </div>
           }
         >
@@ -824,11 +888,12 @@ export default function App() {
               onActivateSetlistForStage={handleActivateSetlistForStage}
               onOpenRepertoire={() => handleSwitchTab('repertoire')}
               onPreviewExampleSong={() => {
-                const existing = songs.find((s) => s.id === PUBLIC_DOMAIN_EXAMPLE_SONG.id);
+                const exampleSong = getPublicDomainExampleSong(locale);
+                const existing = songs.find((s) => s.id === exampleSong.id);
                 if (!existing) {
-                  handleSaveSong(PUBLIC_DOMAIN_EXAMPLE_SONG, true);
+                  handleSaveSong(exampleSong, true);
                 }
-                handlePlaySongNow(existing ?? PUBLIC_DOMAIN_EXAMPLE_SONG);
+                handlePlaySongNow(existing ?? exampleSong);
               }}
             />
           )}
@@ -868,7 +933,7 @@ export default function App() {
       {!hideShellChrome && (
         <nav
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121212]/92 backdrop-blur-xl border-t border-white/10 pb-safe grid grid-cols-4"
-          aria-label="Mobil alt gezinme"
+          aria-label={t('nav.mobileAria')}
         >
           {navItems.map((item) => {
             const Icon = item.icon;

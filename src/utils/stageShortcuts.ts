@@ -1,3 +1,6 @@
+import { getStageShortcutLegend as getDomainStageShortcutLegend } from '../i18n/domain';
+import type { Locale } from '../i18n/types';
+
 export type StageShortcutAction =
   | 'toggle_scroll'
   | 'next_song'
@@ -30,6 +33,12 @@ export const STAGE_SHORTCUT_LEGEND: Array<{ keys: string; label: string }> = [
   { keys: 'Home', label: 'Sözleri Başa Sar' },
   { keys: 'L / Esc', label: 'Sahne Kilidi Aç / Kapat' },
 ];
+
+export function getStageShortcutLegend(
+  locale: Locale = 'tr',
+): Array<{ keys: string; label: string }> {
+  return getDomainStageShortcutLegend(locale);
+}
 
 /**
  * Maps Bluetooth page-turner pedals (which commonly emit PageUp/PageDown or

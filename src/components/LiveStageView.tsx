@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import { GrooveOnLogo } from './GrooveOnLogo';
 import {
-  STAGE_CUES,
   type Band,
   type BandMember,
   type BandRole,
@@ -44,6 +43,12 @@ import {
   type SongScrollMode,
   type StageViewMode,
 } from '../types';
+import {
+  getInstrumentLabel,
+  getStageCues,
+  getStageShortcutLegend,
+  useI18n,
+} from '../i18n';
 import {
   calculateTapBpm,
   computeDurationScrollVelocityPxPerSec,
@@ -58,7 +63,7 @@ import {
   transposeKey,
 } from '../utils/musicTheory';
 import { computeBeatIntervalMs, MetronomeAudioEngine } from '../utils/metronomeAudio';
-import { resolveStageShortcut, STAGE_SHORTCUT_LEGEND } from '../utils/stageShortcuts';
+import { resolveStageShortcut } from '../utils/stageShortcuts';
 import { summarizeBandPresence } from '../utils/presence';
 import { createWakeLockManager, triggerHaptic } from '../services/nativeBridge';
 import { FormattedLyricText } from './FormattedLyricText';
@@ -147,6 +152,9 @@ export function LiveStageView({
   onImportSongs,
   onOpenSetlists,
 }: LiveStageViewProps) {
+  const { locale, t } = useI18n();
+  const stageCues = useMemo(() => getStageCues(locale), [locale]);
+  const shortcutLegend = useMemo(() => getStageShortcutLegend(locale), [locale]);
   const isLeader = effectiveRole === 'leader';
   const songsById = useMemo(() => {
     const map: Record<string, Song> = {};
@@ -233,8 +241,8 @@ export function LiveStageView({
   const [editingCurrentSong, setEditingCurrentSong] = useState(false);
 
   const presence = useMemo(
-    () => summarizeBandPresence(members, presenceNowMs),
-    [members, presenceNowMs],
+    () => summarizeBandPresence(members, presenceNowMs, locale),
+    [members, presenceNowMs, locale],
   );
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -282,8 +290,8 @@ export function LiveStageView({
       : localSpeed;
 
   const parsedLines = useMemo(
-    () => parseChordPro(currentSong?.content || '', transpose),
-    [currentSong?.content, transpose],
+    () => parseChordPro(currentSong?.content || '', transpose, locale),
+    [currentSong?.content, transpose, locale],
   );
   const parsedLinesRef = useRef(parsedLines);
   parsedLinesRef.current = parsedLines;
@@ -357,7 +365,7 @@ export function LiveStageView({
           bestIdx,
           activeLine.pauseDurationSec ?? 12,
         );
-        startPauseHold(bestIdx, activeLine.pauseLabel || 'Solo / Duruş', dur);
+        startPauseHold(bestIdx, activeLine.pauseLabel || t('stage.soloPauseDefault'), dur);
       }
     }
   };
@@ -955,7 +963,7 @@ export function LiveStageView({
           <div className="min-w-0">
             <p className="text-xs text-[#B3B3B3] truncate">{band.name}</p>
             <h2 className="text-sm font-semibold text-white truncate">
-              {activeSetlist ? activeSetlist.name : 'Aktif Setlist Seçilmedi'}
+              {activeSetlist ? activeSetlist.name : t('stage.noActiveSetlist')}
             </h2>
           </div>
           <button
@@ -967,11 +975,14 @@ export function LiveStageView({
             aria-expanded={presenceExpanded}
             data-testid="stage-presence-toggle"
             className="inline-flex items-center gap-1.5 text-xs font-mono text-[#1ED760] hover:text-white tabular-nums shrink-0 transition-colors"
-            title="Sahnede çevrimiçi üyeleri gör"
+            title={t('stage.viewOnlineMembersTitle')}
           >
             <span className="w-2 h-2 rounded-full bg-[#1ED760]" aria-hidden="true" />
             <span>
-              {presence.onlineCount}/{presence.totalCount} çevrimiçi
+              {t('stage.onlineCount', {
+                online: presence.onlineCount,
+                total: presence.totalCount,
+              })}
             </span>
           </button>
         </div>
@@ -983,7 +994,7 @@ export function LiveStageView({
               {presence.members.map((m) => (
                 <span
                   key={m.uid}
-                  title={`${m.displayName} (${m.instrument}) — ${m.statusLabel}`}
+                  title={`${m.displayName} (${getInstrumentLabel(m.instrument, locale)}) — ${m.statusLabel}`}
                   className={`inline-flex items-center gap-1.5 text-xs ${
                     m.online ? 'text-white' : 'text-[#6A6A6A]'
                   }`}
@@ -1013,7 +1024,9 @@ export function LiveStageView({
                     <span className={`truncate ${m.online ? 'text-white font-medium' : 'text-[#B3B3B3]'}`}>
                       {m.displayName}
                     </span>
-                    <span className="text-[#6A6A6A] truncate">· {m.instrument}</span>
+                    <span className="text-[#6A6A6A] truncate">
+                      · {getInstrumentLabel(m.instrument, locale)}
+                    </span>
                   </div>
                   <span className={`font-mono text-[11px] shrink-0 ${m.online ? 'text-[#1ED760]' : 'text-[#6A6A6A]'}`}>
                     {m.statusLabel}
@@ -1026,7 +1039,7 @@ export function LiveStageView({
 
         {/* Role indicator or Demo Role Switcher */}
         {!isCloudMode ? (
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#121212] rounded-full border border-white/8" role="group" aria-label="Rol önizleme">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#121212] rounded-full border border-white/8" role="group" aria-label={t('stage.rolePreviewAria')}>
             <button
               type="button"
               onClick={() => {
@@ -1039,7 +1052,7 @@ export function LiveStageView({
                   : 'text-[#B3B3B3] hover:text-white'
               }`}
             >
-              Kurucu / Lider
+              {t('stage.roleLeader')}
             </button>
             <button
               type="button"
@@ -1053,16 +1066,16 @@ export function LiveStageView({
                   : 'text-[#B3B3B3] hover:text-white'
               }`}
             >
-              Ekip Üyesi
+              {t('stage.roleMember')}
             </button>
           </div>
         ) : (
           <div className="flex items-center justify-between text-xs text-white bg-[#121212] px-3 py-2 rounded-xl border border-white/8">
             <span className="flex items-center gap-1.5">
               {isLeader ? <Shield className="w-3.5 h-3.5 text-[#FFA42B]" /> : <Eye className="w-3.5 h-3.5 text-[#1ED760]" />}
-              {isLeader ? 'Kurucu Kontrolü Aktif' : 'Canlı Ekip Takibi'}
+              {isLeader ? t('stage.leaderControlActive') : t('stage.liveBandFollow')}
             </span>
-            <span className="font-mono text-[#1ED760]">Canlı</span>
+            <span className="font-mono text-[#1ED760]">{t('stage.liveBadge')}</span>
           </div>
         )}
 
@@ -1075,20 +1088,22 @@ export function LiveStageView({
               className="flex items-center justify-center gap-1.5 min-h-[48px] px-3 py-2.5 bg-[#242424] hover:bg-[#282828] text-white text-sm font-semibold rounded-full border border-white/10 transition-colors whitespace-nowrap"
             >
               <ChevronLeft className="w-4 h-4" />
-              Önceki
+              {t('stage.prevShort')}
             </button>
             <button
               type="button"
               onClick={() => handleStepSong(1)}
               className="flex items-center justify-center gap-1.5 min-h-[48px] px-3 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] active:bg-[#169C46] active:scale-[0.97] text-black text-sm font-bold rounded-full transition-all whitespace-nowrap"
             >
-              Sonraki Şarkı
+              {t('stage.nextSong')}
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         ) : (
           <p className="text-xs text-[#B3B3B3] leading-relaxed">
-            Şarkı geçişleri <strong className="text-white">{band.leaderName}</strong> tarafından anlık güncellenir. Transpoze ve yazı boyutunu kendin ayarlayabilirsin.
+            {t('stage.memberSyncHintPrefix')}{' '}
+            <strong className="text-white">{band.leaderName}</strong>{' '}
+            {t('stage.memberSyncHintSuffix')}
           </p>
         )}
       </div>
@@ -1098,7 +1113,7 @@ export function LiveStageView({
         <div className="p-4 border-b border-white/8 space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-[#B3B3B3] tracking-wide">
-              Canlı Sahne İşareti Gönder
+              {t('stage.sendCueTitle')}
             </h3>
             {showActiveCue && (
               <button
@@ -1106,12 +1121,12 @@ export function LiveStageView({
                 onClick={handleClearCue}
                 className="text-xs text-[#B3B3B3] hover:text-white underline"
               >
-                Temizle
+                {t('stage.clearCue')}
               </button>
             )}
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            {STAGE_CUES.map((cue) => (
+            {stageCues.map((cue) => (
               <button
                 key={cue.label}
                 type="button"
@@ -1140,13 +1155,13 @@ export function LiveStageView({
               value={customCueText}
               onChange={(e) => setCustomCueText(e.target.value)}
               maxLength={80}
-              placeholder="Özel işaret yaz (örn: Gitar solo 4 ölçü)..."
-              aria-label="Özel sahne işareti"
+              placeholder={t('stage.customCuePlaceholder')}
+              aria-label={t('stage.customCueAria')}
               className="flex-1 min-w-0 min-h-[40px] bg-[#121212] border border-white/10 rounded-full px-3.5 py-2 text-xs text-white placeholder:text-[#6A6A6A] focus:outline-none focus:border-[#1DB954]"
             />
             <button
               type="submit"
-              aria-label="Özel işareti gönder"
+              aria-label={t('stage.sendCustomCueAria')}
               className="min-h-[40px] min-w-[40px] px-3 py-2 bg-[#242424] hover:bg-[#1DB954] hover:text-black text-white rounded-full border border-white/10 transition-colors shrink-0 flex items-center justify-center"
             >
               <Send className="w-3.5 h-3.5" />
@@ -1158,25 +1173,25 @@ export function LiveStageView({
       {/* Setlist Queue */}
       <div className="flex-1 overflow-y-auto p-3 space-y-1">
         <div className="flex items-center justify-between px-1 pb-2">
-          <h3 className="text-xs font-semibold text-[#B3B3B3]">Konser Sırası</h3>
+          <h3 className="text-xs font-semibold text-[#B3B3B3]">{t('stage.concertQueue')}</h3>
           <button
             type="button"
             onClick={onOpenSetlists}
             className="text-xs font-semibold text-[#1ED760] hover:underline transition-colors"
           >
-            Setlist Düzenle
+            {t('stage.editSetlist')}
           </button>
         </div>
 
         {setlistItems.length === 0 ? (
           <div className="p-4 text-center text-xs text-[#6A6A6A] space-y-2">
-            <p>Bu setlistte henüz şarkı yok.</p>
+            <p>{t('stage.emptySetlist')}</p>
             <button
               type="button"
               onClick={onOpenSetlists}
               className="text-[#1ED760] font-semibold hover:underline"
             >
-              Setlist oluştur
+              {t('stage.createSetlist')}
             </button>
           </div>
         ) : (
@@ -1191,7 +1206,7 @@ export function LiveStageView({
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-white truncate">{item.label}</p>
                     <p className="text-[11px] font-mono text-[#6A6A6A] tabular-nums">
-                      {formatDuration(item.durationSec)}
+                      {formatDuration(item.durationSec, locale)}
                     </p>
                   </div>
                 </div>
@@ -1243,13 +1258,13 @@ export function LiveStageView({
                     {isCurrent && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-[#1ED760] font-sans font-semibold">Çalıyor</span>
+                        <span className="text-[#1ED760] font-sans font-semibold">{t('stage.nowPlayingBadge')}</span>
                       </>
                     )}
                     {isNext && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-[#FFA42B] font-sans font-medium">Sıradaki</span>
+                        <span className="text-[#FFA42B] font-sans font-medium">{t('stage.upNextBadge')}</span>
                       </>
                     )}
                   </div>
@@ -1259,8 +1274,8 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleCueNextSong(song.id)}
-                    title="Sıradaki şarkı olarak işaretle"
-                    aria-label={`${song.title} parçasını sıradaki yap`}
+                    title={t('stage.markUpNextTitle')}
+                    aria-label={t('stage.markUpNextAria', { title: song.title })}
                     className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-xs transition-colors shrink-0 ${
                       isNext
                         ? 'text-black bg-[#1DB954]'
@@ -1302,7 +1317,7 @@ export function LiveStageView({
               <Radio className="w-5 h-5 shrink-0" />
               <div className="min-w-0">
                 <span className="text-xs font-bold opacity-80 block">
-                  Canlı Sahne İşareti ({band.leaderName})
+                  {t('stage.liveCueFrom', { leader: band.leaderName })}
                 </span>
                 <span className="text-base lg:text-lg font-display font-bold tracking-wide truncate block">
                   {band.liveState.activeCue}
@@ -1312,7 +1327,7 @@ export function LiveStageView({
             <button
               type="button"
               onClick={handleClearCue}
-              aria-label="Sahne işaretini kapat"
+              aria-label={t('stage.clearCueAria')}
               className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-black/15 hover:bg-black/25 transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
@@ -1330,7 +1345,7 @@ export function LiveStageView({
                     data-testid="current-song-title"
                     className="text-xl sm:text-2xl lg:text-3xl landscape-stage-title font-display font-bold text-white tracking-tight truncate"
                   >
-                    {currentSong ? currentSong.title : 'Şarkı Seçilmedi'}
+                    {currentSong ? currentSong.title : t('stage.songNotSelected')}
                   </h1>
                 </div>
 
@@ -1339,13 +1354,13 @@ export function LiveStageView({
                     <span className="text-white font-medium">{currentSong.artist}</span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums text-[#1ED760] font-bold" data-testid="current-song-key">
-                      Ton: {displayedKey}
+                      {t('stage.keyWithColon', { key: displayedKey })}
                       {transpose !== 0 && ` (${transpose > 0 ? `+${transpose}` : transpose})`}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums text-white">{effectiveBpm} BPM</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{formatDuration(currentSong.durationSec)}</span>
+                    <span className="font-mono tabular-nums">{formatDuration(currentSong.durationSec, locale)}</span>
                     {scrollMode === 'duration' && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -1354,14 +1369,16 @@ export function LiveStageView({
                           className="inline-flex items-center gap-1 font-mono text-[#1ED760] font-semibold"
                         >
                           <Clock className="w-3 h-3" />
-                          Süreye Göre
+                          {t('stage.durationSyncBadge')}
                         </span>
                       </>
                     )}
                     {currentSong.capo > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono text-[#FFA42B]">Kapo {currentSong.capo}</span>
+                        <span className="font-mono text-[#FFA42B]">
+                          {t('common.capo')} {currentSong.capo}
+                        </span>
                       </>
                     )}
                   </div>
@@ -1376,7 +1393,7 @@ export function LiveStageView({
                     className="flex-1 sm:flex-none bg-[#121212] border border-white/10 rounded-xl px-3.5 py-2 min-w-0 sm:min-w-[200px] sm:max-w-[280px]"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px] text-[#1ED760] font-semibold">
-                      <span>Sıradaki Şarkı</span>
+                      <span>{t('stage.upNextLabel')}</span>
                       <span className="font-mono text-[#B3B3B3] tabular-nums shrink-0">
                         {nextSong.key} · {nextSong.bpm} BPM
                       </span>
@@ -1385,7 +1402,7 @@ export function LiveStageView({
                   </div>
                 ) : (
                   <div className="flex-1 sm:flex-none bg-[#121212] border border-white/8 rounded-xl px-3.5 py-2 text-xs text-[#B3B3B3]">
-                    Setlist son parçası
+                    {t('stage.lastSongInSetlist')}
                   </div>
                 )}
 
@@ -1398,8 +1415,8 @@ export function LiveStageView({
                       setEditingCurrentSong(true);
                     }}
                     data-testid="stage-edit-song-btn"
-                    aria-label="Aktif şarkıyı düzenle"
-                    title="Şarkıyı düzenle (Süre, Hız, Söz)"
+                    aria-label={t('stage.editActiveSongAria')}
+                    title={t('stage.editActiveSongTitle')}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                   >
                     <Pencil className="w-4 h-4" />
@@ -1415,8 +1432,8 @@ export function LiveStageView({
                       setShareModalOpen(true);
                     }}
                     data-testid="stage-share-song-btn"
-                    aria-label="Aktif şarkıyı paylaş"
-                    title="Şarkıyı paylaş"
+                    aria-label={t('stage.shareActiveSongAria')}
+                    title={t('stage.shareActiveSongTitle')}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-[#B3B3B3] hover:text-[#1ED760] transition-colors shrink-0"
                   >
                     <Share2 className="w-4 h-4" />
@@ -1430,11 +1447,11 @@ export function LiveStageView({
                     void triggerHaptic('light');
                     setMobileQueueOpen(true);
                   }}
-                  aria-label="Konser sırasını ve lider kontrollerini aç"
+                  aria-label={t('stage.openDrawerAria')}
                   className="lg:hidden min-h-[44px] min-w-[44px] px-3.5 flex items-center justify-center gap-1.5 bg-[#242424] hover:bg-[#282828] border border-white/10 rounded-full text-xs font-semibold text-white whitespace-nowrap shrink-0"
                 >
                   <ListMusic className="w-4 h-4 text-[#1ED760]" />
-                  <span>Sıra</span>
+                  <span>{t('stage.queueBtn')}</span>
                 </button>
               </div>
             </div>
@@ -1442,7 +1459,7 @@ export function LiveStageView({
             {/* Stage Note Line (Hidden in short landscape mode for maximum lyric space) */}
             {currentSong?.stageNotes && (
               <p className="mt-2.5 pt-2.5 border-t border-white/6 text-xs lg:text-sm text-[#B3B3B3] leading-relaxed landscape-hide-note">
-                <span className="font-semibold text-[#FFA42B] mr-1.5">Sahne Notu:</span>
+                <span className="font-semibold text-[#FFA42B] mr-1.5">{t('stage.stageNoteLabel')}</span>
                 {currentSong.stageNotes}
               </p>
             )}
@@ -1466,14 +1483,14 @@ export function LiveStageView({
                   }`}
                 >
                   {isScrollingActive ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                  {isScrollingActive ? 'Duraklat' : 'Akışı Başlat'}
+                  {isScrollingActive ? t('stage.pauseFlow') : t('stage.startFlow')}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleResetScroll}
-                  aria-label="Sözleri başa sar"
-                  title="Başa Sar"
+                  aria-label={t('stage.resetScrollAria')}
+                  title={t('stage.resetScrollTitle')}
                   className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#242424] hover:bg-[#282828] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -1484,7 +1501,7 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleAdjustSpeed(-1)}
-                    aria-label="Akış hızını azalt"
+                    aria-label={t('stage.speedDownAria')}
                     className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
                     <Minus className="w-3.5 h-3.5" />
@@ -1495,7 +1512,7 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleAdjustSpeed(1)}
-                    aria-label="Akış hızını artır"
+                    aria-label={t('stage.speedUpAria')}
                     className="min-h-[40px] px-2.5 text-[#B3B3B3] hover:bg-white/5 hover:text-white transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1509,7 +1526,7 @@ export function LiveStageView({
                     onClick={handleToggleDurationSync}
                     aria-pressed={scrollMode === 'duration'}
                     data-testid="duration-sync-toggle"
-                    title="Şarkının toplam süresine göre akış hızını otomatik ayarla"
+                    title={t('stage.durationSyncTitle')}
                     className={`inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
                       scrollMode === 'duration'
                         ? 'bg-[#1DB954]/15 border-[#1DB954]/45 text-[#1ED760]'
@@ -1517,19 +1534,19 @@ export function LiveStageView({
                     }`}
                   >
                     <Clock className="w-3.5 h-3.5" />
-                    <span>Süre</span>
+                    <span>{t('stage.durationSyncBtn')}</span>
                   </button>
                 )}
 
                 {/* Always-Visible Transpose Control (-11..+11) */}
                 <div className="flex items-center bg-[#242424] border border-white/10 rounded-full overflow-hidden shrink-0">
                   <span className="hidden sm:inline pl-2.5 pr-1 text-[11px] text-[#B3B3B3] whitespace-nowrap">
-                    Ton
+                    {t('common.key')}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleSetTranspose(transpose - 1)}
-                    aria-label="Yarım ton düşür"
+                    aria-label={t('stage.transposeDownAria')}
                     className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
                   >
                     <Minus className="w-3.5 h-3.5" />
@@ -1537,7 +1554,7 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleSetTranspose(0)}
-                    title="Orijinal tona sıfırla"
+                    title={t('stage.resetTransposeTitle')}
                     className="px-1.5 text-xs font-mono tabular-nums text-[#1ED760] font-bold min-w-[30px] text-center whitespace-nowrap"
                   >
                     {displayedKey}
@@ -1546,7 +1563,7 @@ export function LiveStageView({
                   <button
                     type="button"
                     onClick={() => handleSetTranspose(transpose + 1)}
-                    aria-label="Yarım ton yükselt"
+                    aria-label={t('stage.transposeUpAria')}
                     className="min-h-[40px] px-2 text-[#B3B3B3] hover:bg-white/5 hover:text-white"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1558,11 +1575,11 @@ export function LiveStageView({
                     type="button"
                     onClick={handleSaveTransposedKey}
                     data-testid="save-transposed-key-btn"
-                    title="Yeni tonu ve akorları şarkıya kalıcı kaydet"
+                    title={t('stage.saveTransposedTitle')}
                     className="inline-flex items-center gap-1 min-h-[36px] px-3 py-1 text-[11px] font-bold bg-[#1DB954]/15 hover:bg-[#1DB954] text-[#1ED760] hover:text-black border border-[#1DB954]/40 rounded-full transition-colors whitespace-nowrap"
                   >
                     <Save className="w-3 h-3" />
-                    Tonu Kaydet
+                    {t('stage.saveTransposedBtn')}
                   </button>
                 )}
               </div>
@@ -1576,8 +1593,8 @@ export function LiveStageView({
                       void triggerHaptic('medium');
                       onToggleStageLock(true);
                     }}
-                    aria-label="Sahne kilidini aç (tam ekran)"
-                    title="Sahne Kilidi"
+                    aria-label={t('stage.stageLockMobileAria')}
+                    title={t('stage.stageLock')}
                     data-testid="stage-lock-btn"
                     className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white"
                   >
@@ -1599,7 +1616,7 @@ export function LiveStageView({
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Ayarlar</span>
+                  <span>{t('stage.controlsBtn')}</span>
                 </button>
               </div>
 
@@ -1618,7 +1635,7 @@ export function LiveStageView({
                       metronomeOn ? 'text-[#1ED760]' : 'text-[#B3B3B3] hover:text-white'
                     }`}
                   >
-                    Metronom
+                    {t('stage.metronome')}
                   </button>
                   <div className="flex items-center gap-1" aria-hidden="true">
                     {[0, 1, 2, 3].map((b) => (
@@ -1638,8 +1655,8 @@ export function LiveStageView({
                     type="button"
                     onClick={handleToggleMetronomeSound}
                     aria-pressed={metronomeSoundOn}
-                    aria-label="Sesli metronom klikini aç veya kapat"
-                    title="Sesli Klik (Web Audio)"
+                    aria-label={t('stage.metronomeSoundAria')}
+                    title={t('stage.metronomeSoundTitle')}
                     data-testid="metronome-sound-toggle"
                     className={`p-1.5 rounded-full transition-colors ${
                       metronomeSoundOn ? 'text-[#1ED760] bg-[#1DB954]/15' : 'text-[#B3B3B3] hover:text-white'
@@ -1651,7 +1668,7 @@ export function LiveStageView({
                     type="button"
                     onClick={handleStartCountIn}
                     data-testid="count-in-btn"
-                    title="4 vuruş sayım (1-2-3-4) sonrası akışı başlat"
+                    title={t('stage.countInTitle')}
                     className={`px-2 py-1 rounded-full text-[11px] font-mono font-bold transition-colors whitespace-nowrap ${
                       countInBeat !== null
                         ? 'bg-[#FFA42B] text-black'
@@ -1664,7 +1681,7 @@ export function LiveStageView({
                     type="button"
                     onClick={handleTapTempo}
                     className="pl-2 border-l border-white/10 text-[11px] font-mono text-white hover:text-[#1ED760] whitespace-nowrap"
-                    title="Ritime dokunarak BPM ölç"
+                    title={t('stage.tapTempoTitle')}
                   >
                     Tap
                   </button>
@@ -1679,7 +1696,7 @@ export function LiveStageView({
                   }}
                   aria-pressed={flowHighlightOn}
                   data-testid="flow-highlight-toggle"
-                  title="BPM ile koordineli hareketli satır vurgusu"
+                  title={t('stage.flowHighlightTitle')}
                   className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
                     flowHighlightOn
                       ? 'bg-[#1DB954]/15 border-[#1DB954]/45 text-[#1ED760]'
@@ -1687,16 +1704,16 @@ export function LiveStageView({
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Akış Vurgusu</span>
+                  <span>{t('stage.flowHighlightBtn')}</span>
                 </button>
 
                 {/* View Mode Segmented Control */}
-                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label="Görünüm modu">
+                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label={t('stage.viewModeAria')}>
                   {(
                     [
-                      { id: 'chords_lyrics', label: 'Akor+Söz' },
-                      { id: 'lyrics_only', label: 'Vokal' },
-                      { id: 'structure', label: 'Yapı' },
+                      { id: 'chords_lyrics', label: t('stage.modeChordsLyrics') },
+                      { id: 'lyrics_only', label: t('stage.modeLyricsOnly') },
+                      { id: 'structure', label: t('stage.modeStructure') },
                     ] as const
                   ).map((m) => (
                     <button
@@ -1716,7 +1733,7 @@ export function LiveStageView({
                 </div>
 
                 {/* Font Size Segmented Control */}
-                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label="Yazı boyutu">
+                <div className="flex items-center p-0.5 bg-[#242424] border border-white/10 rounded-full shrink-0" role="group" aria-label={t('stage.fontSizeAria')}>
                   {(['sm', 'md', 'lg', 'xl'] as FontScale[]).map((sz) => (
                     <button
                       key={sz}
@@ -1738,8 +1755,8 @@ export function LiveStageView({
                 <button
                   type="button"
                   onClick={handleToggleWakeLock}
-                  title="Sahnedeyken telefon/tablet ekranının kapanmasını engelle"
-                  aria-label="Ekranı açık tut"
+                  title={t('stage.wakeLockTitle')}
+                  aria-label={t('stage.wakeLockAria')}
                   aria-pressed={wakeLockActive}
                   className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors whitespace-nowrap shrink-0 ${
                     wakeLockActive
@@ -1748,7 +1765,7 @@ export function LiveStageView({
                   }`}
                 >
                   {wakeLockActive ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                  <span className="hidden 2xl:inline">Ekran Açık</span>
+                  <span className="hidden 2xl:inline">{t('stage.wakeLockBtn')}</span>
                 </button>
 
                 {/* Desktop Stage Lock Toggle */}
@@ -1759,8 +1776,8 @@ export function LiveStageView({
                       void triggerHaptic('medium');
                       onToggleStageLock(true);
                     }}
-                    title="Sahne Kilidi (Odak Modu · Kısayol: L)"
-                    aria-label="Sahne kilidini aç"
+                    title={t('stage.stageLockDesktopTitle')}
+                    aria-label={t('stage.stageLockDesktopAria')}
                     className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-full bg-[#242424] border border-white/10 text-[#B3B3B3] hover:text-white transition-colors shrink-0"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
@@ -1770,7 +1787,10 @@ export function LiveStageView({
                 {/* Mobile Follower Sync Toggle + Bluetooth Pedal & Keyboard Shortcut Legend */}
                 {!isLeader && mobileControlsOpen && (
                   <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center justify-between gap-2 text-[11px] text-[#B3B3B3]">
-                    <span>Hız &amp; Akış Modu: {followLeaderScroll ? 'Lideri Takip Et' : 'Serbest Hız'}</span>
+                    <span>
+                      {t('stage.followerModeLabel')}{' '}
+                      {followLeaderScroll ? t('stage.followLeader') : t('stage.freeSpeed')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1779,7 +1799,7 @@ export function LiveStageView({
                       }}
                       className="min-h-[32px] px-3 py-1 rounded-full bg-[#242424] border border-white/10 text-[#1ED760] font-semibold"
                     >
-                      {followLeaderScroll ? 'Serbeste Geç' : 'Lideri Takip Et'}
+                      {followLeaderScroll ? t('stage.switchToFree') : t('stage.followLeader')}
                     </button>
                   </div>
                 )}
@@ -1788,9 +1808,9 @@ export function LiveStageView({
                   <div className="w-full md:hidden mt-1 pt-2 border-t border-white/6 flex items-center flex-wrap gap-1.5 text-[11px] text-[#B3B3B3]">
                     <span className="inline-flex items-center gap-1 text-white font-semibold mr-1">
                       <Keyboard className="w-3 h-3 text-[#1ED760]" />
-                      Pedal / Klavye:
+                      {t('stage.pedalKeyboardLabel')}
                     </span>
-                    {STAGE_SHORTCUT_LEGEND.slice(0, 4).map((sc) => (
+                    {shortcutLegend.slice(0, 4).map((sc) => (
                       <span key={sc.keys} className="px-2 py-0.5 rounded-full bg-[#181818] border border-white/8">
                         <strong className="font-mono text-[#1ED760]">{sc.keys}</strong> {sc.label}
                       </span>
@@ -1832,15 +1852,15 @@ export function LiveStageView({
           {!currentSong ? (
             <div className="max-w-xl mx-auto py-16 text-center space-y-3">
               <GrooveOnLogo variant="mono-muted" className="w-12 h-12 mx-auto" />
-              <h2 className="text-lg font-display font-semibold text-white">Henüz Çalan Şarkı Yok</h2>
+              <h2 className="text-lg font-display font-semibold text-white">{t('stage.emptyTitle')}</h2>
               <p className="text-sm text-[#B3B3B3]">
-                Repertuardan şarkı ekleyip bir setlist oluşturun, ardından sahneye çıkın.
+                {t('stage.emptySubtitle')}
               </p>
             </div>
           ) : viewMode === 'structure' ? (
             <div className="max-w-2xl space-y-4">
               <h2 className="text-xs font-semibold text-[#B3B3B3] tracking-wide">
-                Şarkı Yapısı &amp; Sahne Akışı (Davul / Bas Özeti)
+                {t('stage.structureHeading')}
               </h2>
               {parsedLines
                 .filter((l) => l.type === 'section' || l.type === 'comment' || l.type === 'pause')
@@ -1852,7 +1872,9 @@ export function LiveStageView({
                   ) : line.type === 'pause' ? (
                     <div key={i} className="inline-flex items-center gap-2 text-xs font-semibold text-[#1ED760] bg-[#1DB954]/10 border border-[#1DB954]/35 rounded-xl px-3 py-1.5">
                       <Timer className="w-3.5 h-3.5" />
-                      <span>{line.pauseLabel} · {line.pauseDurationSec} sn</span>
+                      <span>
+                        {line.pauseLabel} · {line.pauseDurationSec} {t('stage.secondsShort')}
+                      </span>
                     </div>
                   ) : (
                     <p key={i} className="text-sm text-[#B3B3B3] pl-3">
@@ -1966,10 +1988,10 @@ export function LiveStageView({
                         <Timer className="w-4 h-4 text-[#1ED760] shrink-0" />
                         <div className="min-w-0">
                           <span className="text-xs sm:text-sm font-semibold text-white truncate block">
-                            {line.pauseLabel || 'Solo / Duruş'}
+                            {line.pauseLabel || t('stage.soloPauseDefault')}
                           </span>
                           <span className="text-[11px] text-[#B3B3B3]">
-                            Akış burada durup geri sayar
+                            {t('stage.pauseMarkerHint')}
                           </span>
                         </div>
                       </div>
@@ -1982,13 +2004,13 @@ export function LiveStageView({
                               e.stopPropagation();
                               handleAdjustPauseDuration(lineIdx, line.pauseDurationSec ?? 12, -2);
                             }}
-                            aria-label="Duruş süresini 2 saniye azalt"
+                            aria-label={t('stage.pauseDecreaseAria')}
                             className="min-h-[34px] px-2 text-[#B3B3B3] hover:text-white"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
                           <span className="px-1.5 text-xs font-mono tabular-nums font-bold text-[#1ED760] whitespace-nowrap">
-                            {dur} sn
+                            {dur} {t('stage.secondsShort')}
                           </span>
                           <button
                             type="button"
@@ -1996,7 +2018,7 @@ export function LiveStageView({
                               e.stopPropagation();
                               handleAdjustPauseDuration(lineIdx, line.pauseDurationSec ?? 12, 2);
                             }}
-                            aria-label="Duruş süresini 2 saniye artır"
+                            aria-label={t('stage.pauseIncreaseAria')}
                             className="min-h-[34px] px-2 text-[#B3B3B3] hover:text-white"
                           >
                             <Plus className="w-3 h-3" />
@@ -2007,13 +2029,13 @@ export function LiveStageView({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            startPauseHold(lineIdx, line.pauseLabel || 'Solo / Duruş', dur);
+                            startPauseHold(lineIdx, line.pauseLabel || t('stage.soloPauseDefault'), dur);
                           }}
                           data-testid="trigger-pause-btn"
                           className="inline-flex items-center gap-1 min-h-[34px] px-3 py-1 bg-[#1DB954] hover:bg-[#1ED760] text-black text-xs font-bold rounded-full whitespace-nowrap"
                         >
                           <Play className="w-3 h-3 fill-current" />
-                          Başlat
+                          {t('stage.startShort')}
                         </button>
                       </div>
                     </div>
@@ -2129,7 +2151,7 @@ export function LiveStageView({
               {isLeader && nextSong && (
                 <div className="pt-10 mt-10 border-t border-white/10 flex items-center justify-between gap-4 flex-wrap">
                   <div>
-                    <p className="text-xs text-[#B3B3B3]">Sıradaki Şarkıya Geç</p>
+                    <p className="text-xs text-[#B3B3B3]">{t('stage.advanceToNext')}</p>
                     <p className="text-lg font-display font-bold text-white">
                       {nextSong.title}{' '}
                       <span className="text-sm font-mono font-normal text-[#1ED760]">
@@ -2142,7 +2164,7 @@ export function LiveStageView({
                     onClick={() => handleSelectSongLive(nextSong.id)}
                     className="inline-flex items-center gap-2 min-h-[48px] px-5 py-3 bg-[#1DB954] hover:bg-[#1ED760] active:scale-[0.97] text-black font-bold text-sm rounded-full transition-all whitespace-nowrap"
                   >
-                    Sıradakini Başlat
+                    {t('stage.startNextSong')}
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -2160,7 +2182,9 @@ export function LiveStageView({
               className="pointer-events-auto inline-flex items-center gap-2 min-h-[48px] px-4 py-2.5 bg-[#1DB954] hover:bg-[#1ED760] text-black font-bold text-xs sm:text-sm rounded-full shadow-2xl active:scale-[0.97]"
             >
               {isScrollingActive ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
-              <span className="truncate max-w-[140px]">{currentSong?.title || (isScrollingActive ? 'Duraklat' : 'Başlat')}</span>
+              <span className="truncate max-w-[140px]">
+                {currentSong?.title || (isScrollingActive ? t('stage.pauseFlow') : t('stage.startShort'))}
+              </span>
             </button>
 
             <button
@@ -2173,7 +2197,7 @@ export function LiveStageView({
               className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[48px] px-4 py-2.5 bg-[#282828]/95 border border-white/15 text-white font-semibold text-xs sm:text-sm rounded-full shadow-2xl backdrop-blur-md"
             >
               <Minimize2 className="w-4 h-4 text-[#1ED760]" />
-              Kilidi Aç
+              {t('stage.stageUnlock')}
             </button>
           </div>
         )}
@@ -2183,14 +2207,15 @@ export function LiveStageView({
           <div className="hidden sm:flex items-center justify-between px-6 py-2 bg-[#181818] border-t border-white/8 text-xs text-[#B3B3B3]">
             <span className="flex items-center gap-2">
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#6A6A6A]" />
-              Lider akışına bağlı: {followLeaderScroll ? 'Açık' : 'Serbest Kaydırma'}
+              {t('stage.followerSyncedLabel')}{' '}
+              {followLeaderScroll ? t('stage.followerOn') : t('stage.followerFreeScroll')}
             </span>
             <button
               type="button"
               onClick={() => setFollowLeaderScroll((v) => !v)}
               className="text-[#1ED760] hover:underline font-semibold"
             >
-              {followLeaderScroll ? 'Serbest Moda Geç' : 'Lideri Takip Et'}
+              {followLeaderScroll ? t('stage.switchToFreeMode') : t('stage.followLeader')}
             </button>
           </div>
         )}
@@ -2208,11 +2233,11 @@ export function LiveStageView({
         <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/70 backdrop-blur-sm">
           <div className="bg-[#181818] border-t border-white/10 rounded-t-2xl max-h-[85dvh] flex flex-col overflow-hidden pb-safe shadow-2xl">
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/8">
-              <span className="text-sm font-display font-bold text-white">Sahne Kontrol &amp; Konser Sırası</span>
+              <span className="text-sm font-display font-bold text-white">{t('stage.mobileDrawerTitle')}</span>
               <button
                 type="button"
                 onClick={() => setMobileQueueOpen(false)}
-                aria-label="Paneli kapat"
+                aria-label={t('stage.closeDrawerAria')}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#B3B3B3] hover:text-white hover:bg-[#282828]"
               >
                 <X className="w-5 h-5" />
@@ -2231,7 +2256,7 @@ export function LiveStageView({
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-6"
         >
           <p className="text-xs font-mono uppercase tracking-[0.2em] text-[#1ED760] mb-3">
-            4'lük Sayım · {effectiveBpm} BPM
+            {t('stage.countInBanner', { bpm: effectiveBpm })}
           </p>
           <div
             className={`w-36 h-36 rounded-full flex items-center justify-center font-display text-7xl font-extrabold shadow-2xl border-4 transition-transform ${
@@ -2247,7 +2272,7 @@ export function LiveStageView({
             onClick={() => setCountInBeat(null)}
             className="mt-6 min-h-[44px] px-5 py-2 text-xs font-semibold bg-[#282828] hover:bg-[#333333] text-white rounded-full border border-white/15"
           >
-            Sayımı İptal Et
+            {t('stage.cancelCountIn')}
           </button>
         </div>
       )}
